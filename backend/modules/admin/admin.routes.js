@@ -4,91 +4,20 @@ import db from '../../config/db.js';
 
 const router = express.Router();
 
-// GET /api/admin/users - Lấy danh sách toàn bộ người dùng (Đã tối ưu linh hoạt)
+// GET /api/admin/users - Lấy danh sách toàn bộ người dùng (kèm tên Phòng Ban)
 router.get('/users', async (req, res) => {
   try {
-    // Dùng SELECT * để tránh lỗi nếu DB thiếu cột created_at hay full_name
-    const [users] = await db.query('SELECT * FROM users ORDER BY id DESC');
-    console.log('==> [DEBUG API] Danh sách users lấy thành công từ MySQL:', users.length, 'bản ghi');
+    const query = `
+      SELECT u.*, d.name AS department_name 
+      FROM users u 
+      LEFT JOIN departments d ON u.department_id = d.id 
+      ORDER BY u.id DESC
+    `;
+    const [users] = await db.query(query);
     return res.status(200).json(users);
   } catch (error) {
     console.error('Lỗi khi SELECT bảng users:', error.message);
-    
-    // Tự động kiểm tra nếu bảng tên là user (số ít)
-    try {
-      const [usersSingle] = await db.query('SELECT * FROM user ORDER BY id DESC');
-      return res.status(200).json(usersSingle);
-    } catch (errSingle) {
-      return res.status(500).json({ 
-        message: 'Lỗi truy vấn cơ sở dữ liệu: ' + error.message 
-      });
-    }
-  }
-});
-
-// POST /api/admin/users - Tạo người dùng mới (FR-03 / SRS 11.3)
-router.post('/users', async (req, res) => {
-  try {
-    const { username, email, password, full_name, role } = req.body;
-
-    if (!username || !password) {
-      return res.status(400).json({ message: 'Tên đăng nhập và mật khẩu là bắt buộc.' });
-    }
-
-    // 1. Kiểm tra trùng username hoặc email
-    const [existing] = await db.query(
-      'SELECT id FROM users WHERE username = ? OR email = ?',
-      [username, email || username]
-    );
-
-    if (existing.length > 0) {
-      return res.status(409).json({ message: 'Tên đăng nhập hoặc Email này đã tồn tại trong hệ thống!' });
-    }
-
-    // 2. Hash mật khẩu
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(password, salt);
-
-    // 3. Chuẩn hóa Role
-    let mapRole = 'NhanVien';
-    if (role === 'Giám đốc' || role === 'GiamDoc' || role === 'GIAM_DOC') mapRole = 'GiamDoc';
-    else if (role === 'Admin' || role === 'ADMIN') mapRole = 'Admin';
-
-    const userEmail = email || `${username}@gmail.com`;
-    const userFullName = full_name || username;
-
-    // 4. Lưu vào Database (Dùng số 1 cho status đại diện ACTIVE)
-    const [result] = await db.query(
-      'INSERT INTO users (username, email, password, full_name, role, status) VALUES (?, ?, ?, ?, ?, ?)',
-      [username, userEmail, hashedPassword, userFullName, mapRole, 1]
-    );
-
-    return res.status(201).json({
-      message: 'Tạo tài khoản thành công!',
-      userId: result.insertId
-    });
-
-  } catch (error) {
-    console.error('Lỗi khi thêm user:', error);
-    return res.status(500).json({ message: 'Lỗi MySQL: ' + (error.sqlMessage || error.message) });
-  }
-});
-
-// PATCH /api/admin/users/:id/status - Khóa / Mở khóa tài khoản (BR-10 & FR-03)
-router.patch('/users/:id/status', async (req, res) => {
-  try {
-    const userId = req.params.id;
-    const { status } = req.body; 
-
-    // Chuyển đổi trạng thái chữ sang số (0 = Khóa, 1 = Hoạt động)
-    const numericStatus = (status === 'LOCKED' || status === 'INACTIVE' || status === 0 || status === '0') ? 0 : 1;
-
-    await db.query('UPDATE users SET status = ? WHERE id = ?', [numericStatus, userId]);
-
-    return res.status(200).json({ message: `Cập nhật trạng thái tài khoản #${userId} thành công!` });
-  } catch (error) {
-    console.error('Lỗi đổi trạng thái user:', error);
-    return res.status(500).json({ message: 'Lỗi server khi đổi trạng thái tài khoản.' });
+    return res.status(500).json({ message: 'Lỗi truy vấn cơ sở dữ liệu: ' + error.message });
   }
 });
 
@@ -98,7 +27,124 @@ router.get('/departments', async (req, res) => {
     const [departments] = await db.query('SELECT * FROM departments ORDER BY id DESC');
     return res.status(200).json(departments);
   } catch (error) {
+    console.error('Lỗi khi lấy danh sách phòng ban:', error.message);
     return res.status(200).json([]);
+  }
+});
+
+// GET /api/admin/departments/:id/employees - LẤY DANH SÁCH NHÂN VIÊN THUỘC PHÒNG BAN
+router.get('/departments/:id/employees', async (req, res) => {
+  try {
+    const param = req.params.id;
+    const numericId = Number(param) || 0;
+
+    // Lấy thông tin nhân viên trực tiếp ngay trong router để tránh lỗi import controller
+    const [employees] = await db.query(
+      `SELECT 
+        u.id, 
+        u.full_name, 
+        u.username, 
+        u.email, 
+        u.role,
+        u.status,
+        d.name AS department_name
+       FROM users u
+       LEFT JOIN departments d ON u.department_id = d.id
+       WHERE u.department_id = ? 
+          OR u.department_id = ?
+          OR d.id = ?
+          OR d.name = ?
+       ORDER BY u.id DESC`,
+      [numericId, param, numericId, param]
+    );
+
+    console.log(`==> [DEBUG] Lấy được ${employees.length} nhân viên cho phòng ban [${param}]`);
+
+    return res.status(200).json({
+      success: true,
+      data: employees
+    });
+  } catch (error) {
+    console.error('Lỗi lấy nhân viên phòng ban:', error);
+    return res.status(500).json({ success: false, message: 'Lỗi server: ' + error.message });
+  }
+});
+
+// POST /api/admin/users - Tạo người dùng mới
+router.post('/users', async (req, res) => {
+  try {
+    const { username, email, password, full_name, role, department_id } = req.body;
+
+    if (!username || !password) {
+      return res.status(400).json({ message: 'Tên đăng nhập và mật khẩu là bắt buộc.' });
+    }
+
+    const [existing] = await db.query(
+      'SELECT id FROM users WHERE username = ? OR email = ?',
+      [username, email || username]
+    );
+
+    if (existing.length > 0) {
+      return res.status(409).json({ message: 'Tên đăng nhập hoặc Email này đã tồn tại trong hệ thống!' });
+    }
+
+    const salt = await bcrypt.genSalt(10);
+    const hashedPassword = await bcrypt.hash(password, salt);
+
+    let mapRole = 'NhanVien';
+    if (role === 'Giám đốc' || role === 'GiamDoc' || role === 'GIAM_DOC') mapRole = 'GiamDoc';
+    else if (role === 'Admin' || role === 'ADMIN') mapRole = 'Admin';
+
+    const userEmail = email || `${username}@gmail.com`;
+    const userFullName = full_name || username;
+    const deptId = department_id ? Number(department_id) : null;
+
+    const [result] = await db.query(
+      'INSERT INTO users (username, email, password, full_name, role, status, department_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [username, userEmail, hashedPassword, userFullName, mapRole, 1, deptId]
+    );
+
+    return res.status(201).json({ message: 'Tạo tài khoản thành công!', userId: result.insertId });
+  } catch (error) {
+    console.error('Lỗi khi thêm user:', error);
+    return res.status(500).json({ message: 'Lỗi MySQL: ' + (error.sqlMessage || error.message) });
+  }
+});
+
+// PATCH /api/admin/users/:id/status - Khóa / Mở khóa tài khoản
+router.patch('/users/:id/status', async (req, res) => {
+  try {
+    const userId = req.params.id;
+    const { status } = req.body;
+    const numericStatus = (status === 'LOCKED' || status === 'INACTIVE' || status === 0 || status === '0') ? 0 : 1;
+
+    await db.query('UPDATE users SET status = ? WHERE id = ?', [numericStatus, userId]);
+    return res.status(200).json({ message: `Cập nhật trạng thái tài khoản #${userId} thành công!` });
+  } catch (error) {
+    return res.status(500).json({ message: 'Lỗi server khi đổi trạng thái tài khoản.' });
+  }
+});
+
+// PUT /api/admin/users/:id - Cập nhật thông tin người dùng
+router.put('/users/:id', async (req, res) => {
+  try {
+    const userId = req.params.id;
+    const { full_name, username, email, role, department_id } = req.body;
+
+    let mapRole = 'NhanVien';
+    if (role === 'Giám đốc' || role === 'GiamDoc' || role === 'GIAM_DOC') mapRole = 'GiamDoc';
+    else if (role === 'Admin' || role === 'ADMIN') mapRole = 'Admin';
+
+    const deptId = mapRole === 'NhanVien' ? (department_id ? Number(department_id) : null) : null;
+
+    await db.query(
+      'UPDATE users SET full_name = ?, username = ?, email = ?, role = ?, department_id = ? WHERE id = ?',
+      [full_name || username, username, email || `${username}@gmail.com`, mapRole, deptId, userId]
+    );
+
+    return res.status(200).json({ message: 'Cập nhật thông tin tài khoản thành công!' });
+  } catch (error) {
+    return res.status(500).json({ message: 'Lỗi server khi cập nhật tài khoản.' });
   }
 });
 
@@ -108,15 +154,35 @@ router.post('/departments', async (req, res) => {
     const { name, description } = req.body;
     if (!name) return res.status(400).json({ message: 'Tên phòng ban không được để trống.' });
 
-    const [result] = await db.query(
-      'INSERT INTO departments (name, description) VALUES (?, ?)',
-      [name, description || '']
-    );
-
+    const [result] = await db.query('INSERT INTO departments (name, description) VALUES (?, ?)', [name, description || '']);
     return res.status(201).json({ message: 'Tạo phòng ban thành công!', id: result.insertId });
   } catch (error) {
-    console.error('Lỗi tạo phòng ban:', error);
     return res.status(500).json({ message: 'Lỗi server khi tạo phòng ban.' });
+  }
+});
+
+// PUT /api/admin/departments/:id - Cập nhật thông tin phòng ban
+router.put('/departments/:id', async (req, res) => {
+  try {
+    const deptId = req.params.id;
+    const { name, description } = req.body;
+
+    await db.query('UPDATE departments SET name = ?, description = ? WHERE id = ?', [name, description || '', deptId]);
+    return res.status(200).json({ message: 'Cập nhật phòng ban thành công!' });
+  } catch (error) {
+    return res.status(500).json({ message: 'Lỗi server khi cập nhật phòng ban.' });
+  }
+});
+
+// DELETE /api/admin/departments/:id - Xóa phòng ban
+router.delete('/departments/:id', async (req, res) => {
+  try {
+    const deptId = req.params.id;
+    await db.query('UPDATE users SET department_id = NULL WHERE department_id = ?', [deptId]);
+    await db.query('DELETE FROM departments WHERE id = ?', [deptId]);
+    return res.status(200).json({ message: 'Xóa phòng ban thành công!' });
+  } catch (error) {
+    return res.status(500).json({ message: 'Lỗi server khi xóa phòng ban.' });
   }
 });
 

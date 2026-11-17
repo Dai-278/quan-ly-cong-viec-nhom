@@ -1,82 +1,88 @@
-import express from 'express';
-import bcrypt from 'bcryptjs'; // Sử dụng bcryptjs để tránh lỗi native build trên Windows
-import jwt from 'jsonwebtoken';
-import db from '../../config/db.js'; // Import pool MySQL2 của dự án
-
-const router = express.Router();
+import db from '../../config/db.js';
 
 /**
- * @route   POST /api/auth/login
- * @desc    Đăng nhập hệ thống & trả về JWT Token
- * @access  Public
+ * @desc    Lấy dữ liệu thống kê tổng quan cho Admin Dashboard
+ * @route   GET /api/admin/dashboard
+ * @access  Private (Admin)
  */
-router.post('/login', async (req, res) => {
+export const getAdminDashboardData = async (req, res) => {
   try {
-    const { username, password } = req.body;
-
-    // 1. Kiểm tra dữ liệu đầu vào
-    if (!username || !password) {
-      return res.status(400).json({ message: 'Vui lòng điền đầy đủ tên đăng nhập và mật khẩu.' });
-    }
-
-    // 2. Tìm tài khoản trong CSDL MySQL (theo email hoặc username)
-    const [rows] = await db.query(
-      'SELECT * FROM users WHERE username = ? OR email = ?',
-      [username, username]
+    // 1. Đếm tổng số người dùng
+    const [[{ totalUsers }]] = await db.query(
+      'SELECT COUNT(*) AS totalUsers FROM users'
     );
 
-    if (rows.length === 0) {
-      return res.status(401).json({ message: 'Tên đăng nhập hoặc mật khẩu không chính xác.' });
-    }
-
-    const user = rows[0];
-
-    // 3. Kiểm tra trạng thái tài khoản (nếu bảng users có cột status)
-    if (user.status === 'LOCKED' || user.status === 'INACTIVE') {
-      return res.status(403).json({ message: 'Tài khoản của bạn đã bị khóa. Vui lòng liên hệ Admin.' });
-    }
-
-    // 4. Kiểm tra mật khẩu (hỗ trợ cả mật khẩu hash bcrypt lẫn mật khẩu dạng chuỗi thường để test)
-    let isMatch = false;
-    if (user.password.startsWith('$2a$') || user.password.startsWith('$2b$')) {
-      isMatch = await bcrypt.compare(password, user.password);
-    } else {
-      isMatch = (user.password === password); // So sánh trực tiếp nếu trong DB đang lưu plain text
-    }
-
-    if (!isMatch) {
-      return res.status(401).json({ message: 'Tên đăng nhập hoặc mật khẩu không chính xác.' });
-    }
-
-    // 5. Khởi tạo JWT Token mang thông tin vai trò (RBAC)
-    const payload = {
-      id: user.id,
-      username: user.username,
-      role: user.role // 'admin' hoặc 'user'
-    };
-
-    const token = jwt.sign(
-      payload, 
-      process.env.JWT_SECRET || 'Secret_Key_Demo', 
-      { expiresIn: '8h' }
+    // 2. Đếm số tài khoản đang hoạt động (ACTIVE hoặc status = 1)
+    const [[{ activeUsers }]] = await db.query(
+      "SELECT COUNT(*) AS activeUsers FROM users WHERE status = 'ACTIVE' OR status = 1 OR status = '1'"
     );
 
-    // 6. Trả về kết quả đăng nhập thành công
+    // 3. Đếm số tài khoản bị khóa (LOCKED hoặc status = 0)
+    const [[{ lockedUsers }]] = await db.query(
+      "SELECT COUNT(*) AS lockedUsers FROM users WHERE status = 'LOCKED' OR status = 0 OR status = '0'"
+    );
+
+    // 4. Đếm tổng số công việc trong toàn hệ thống
+    const [[{ totalTasks }]] = await db.query(
+      'SELECT COUNT(*) AS totalTasks FROM tasks'
+    );
+
+    // Trả về dữ liệu thực tế từ MySQL
     return res.status(200).json({
-      message: 'Đăng nhập thành công!',
-      token: token,
-      user: {
-        id: user.id,
-        username: user.username,
-        email: user.email,
-        role: user.role
+      success: true,
+      data: {
+        totalUsers: totalUsers || 0,
+        activeUsers: activeUsers || 0,
+        lockedUsers: lockedUsers || 0,
+        totalTasks: totalTasks || 0
       }
     });
 
   } catch (error) {
-    console.error('Lỗi server khi đăng nhập:', error);
-    return res.status(500).json({ message: 'Lỗi máy chủ nội bộ. Vui lòng thử lại sau.' });
+    console.error('Lỗi khi lấy dữ liệu Admin Dashboard:', error);
+    return res.status(500).json({ 
+      success: false, 
+      message: 'Không thể lấy dữ liệu thống kê từ máy chủ.' 
+    });
   }
-});
+};
 
-export default router;
+/**
+ * @desc    Lấy danh sách nhân viên thuộc phòng ban theo ID phòng ban
+ * @route   GET /api/admin/departments/:id/employees
+ * @access  Private (Admin / Director)
+ */
+export const getEmployeesByDepartment = async (req, res) => {
+  try {
+    const deptId = Number(req.params.id);
+
+    const [employees] = await db.query(
+      `SELECT 
+        u.id, 
+        u.full_name, 
+        u.username, 
+        u.email, 
+        u.role,
+        u.status,
+        d.name AS department_name
+       FROM users u
+       LEFT JOIN departments d ON u.department_id = d.id
+       WHERE u.department_id = ? 
+          OR u.department_id = (SELECT id FROM departments WHERE id = ? LIMIT 1)
+       ORDER BY u.id DESC`,
+      [deptId, deptId]
+    );
+
+    return res.status(200).json({
+      success: true,
+      data: employees
+    });
+  } catch (error) {
+    console.error('Lỗi getEmployeesByDepartment:', error);
+    return res.status(500).json({ 
+      success: false, 
+      message: 'Lỗi máy chủ khi lấy danh sách nhân viên thuộc phòng ban.', 
+      error: error.message 
+    });
+  }
+};

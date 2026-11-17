@@ -22,5 +22,11 @@
   },
   "devDependencies": {
     "nodemon": "^3.1.14"
+  },
+  "overrides": {
+    "nodemon": {
+      "chokidar": "^3.6.0"
+    },
+    "braces": "^3.0.3"
   }
 }

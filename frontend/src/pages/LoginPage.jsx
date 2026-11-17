@@ -35,18 +35,27 @@ export default function LoginPage() {
       // 1. Gọi API Login
       const response = await authService.login(formData);
       
-      // Chuẩn hóa role về chữ thường (ví dụ 'ADMIN' -> 'admin') để khớp với ProtectedRoute
+      // Chuẩn hóa role về chữ thường (ví dụ 'GIAM_DOC' -> 'giam_doc')
+      const rawRole = response.user?.role ? response.user.role.toLowerCase() : '';
+
       const userObj = {
         ...response.user,
-        role: response.user?.role ? response.user.role.toLowerCase() : 'admin'
+        role: rawRole
       };
 
-      // 2. Lưu token và user info chuẩn
+      // 2. Lưu token và thông tin user vào localStorage
       localStorage.setItem('token', response.token);
       localStorage.setItem('user', JSON.stringify(userObj));
 
-      // 3. Điều hướng CHÍNH XÁC tới route /admin
-      navigate('/admin');
+      // 3. Điều hướng linh hoạt theo vai trò (Role-based Navigation)
+      if (rawRole === 'giam_doc' || rawRole === 'giamdoc') {
+        navigate('/director');
+      } else if (rawRole === 'admin') {
+        navigate('/admin');
+      } else {
+        // Trường hợp Nhân viên hoặc vai trò khác
+        navigate('/employee');
+      }
     } catch (error) {
       if (error.response) {
         const { status, data } = error.response;

@@ -12,9 +12,16 @@ export default function AdminDashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // States Form Thêm Người Dùng
+  // States Modal Xem Nhân Viên Theo Phòng Ban
+  const [showDeptEmpModal, setShowDeptEmpModal] = useState(false);
+  const [selectedDeptForEmps, setSelectedDeptForEmps] = useState(null);
+  const [deptEmployeesList, setDeptEmployeesList] = useState([]);
+  const [loadingDeptEmps, setLoadingDeptEmps] = useState(false);
+
+  // States Form Thêm / Sửa Người Dùng
   const [showUserModal, setShowUserModal] = useState(false);
-  const [newUser, setNewUser] = useState({
+  const [editingUser, setEditingUser] = useState(null);
+  const [userForm, setUserForm] = useState({
     username: '',
     email: '',
     password: '',
@@ -23,11 +30,11 @@ export default function AdminDashboard() {
     department_id: ''
   });
 
-  // States Form Thêm Phòng Ban
+  // States Form Thêm / Sửa Phòng Ban
   const [showDeptModal, setShowDeptModal] = useState(false);
-  const [newDept, setNewDept] = useState({ name: '', description: '' });
+  const [editingDept, setEditingDept] = useState(null);
+  const [deptForm, setDeptForm] = useState({ name: '', description: '' });
 
-  // Lấy dữ liệu khi load trang
   useEffect(() => {
     fetchData();
   }, []);
@@ -50,7 +57,7 @@ export default function AdminDashboard() {
       ]);
 
       if (resUsers.status === 403 || resDepts.status === 403) {
-        setError('403: Bạn không có quyền truy cập trang Admin (FR-14).');
+        setError('403: Bạn không có quyền truy cập trang Admin.');
         return;
       }
 
@@ -63,7 +70,6 @@ export default function AdminDashboard() {
       setUsers(userList);
       setDepartments(deptList);
 
-      // Tính toán số liệu (Hỗ trợ cả status dạng số 1/0 và dạng chữ)
       const activeCount = userList.filter(u => u.status === 1 || u.status === '1' || u.status === 'ACTIVE').length;
       const lockedCount = userList.length - activeCount;
 
@@ -81,9 +87,156 @@ export default function AdminDashboard() {
     }
   };
 
-  // Khóa / Mở khóa Tài khoản (BR-10 & FR-03)
+  // Click Thẻ Phòng Ban -> Hiện Modal Nhân Viên thuộc Phòng Ban
+  const handleOpenDeptEmployeesModal = async (dept) => {
+    if (!dept) return;
+
+    setSelectedDeptForEmps(dept);
+    setShowDeptEmpModal(true);
+    setLoadingDeptEmps(true);
+
+    // Sử dụng ID phòng ban hoặc mã hóa Tên phòng ban để làm tham số dự phòng
+    const param = dept.id ? dept.id : encodeURIComponent(dept.name);
+
+    try {
+      const res = await fetch(`http://localhost:5000/api/admin/departments/${param}/employees`, {
+        headers: getAuthHeader()
+      });
+      const result = await res.json();
+      
+      const list = Array.isArray(result) ? result : (result.data || []);
+      setDeptEmployeesList(list);
+    } catch (err) {
+      console.error('Lỗi khi lấy nhân viên phòng ban:', err);
+      setDeptEmployeesList([]);
+    } finally {
+      setLoadingDeptEmps(false);
+    }
+  };
+
+  const handleOpenCreateUser = () => {
+    setEditingUser(null);
+    setUserForm({
+      username: '',
+      email: '',
+      password: '',
+      full_name: '',
+      role: 'NhanVien',
+      department_id: ''
+    });
+    setShowUserModal(true);
+  };
+
+  const handleOpenEditUser = (user) => {
+    setEditingUser(user);
+    setUserForm({
+      username: user.username || '',
+      email: user.email || '',
+      password: '',
+      full_name: user.full_name || '',
+      role: user.role || 'NhanVien',
+      department_id: user.department_id || ''
+    });
+    setShowUserModal(true);
+  };
+
+  const handleSaveUser = async (e) => {
+    e.preventDefault();
+    const isEdit = !!editingUser;
+    const url = isEdit 
+      ? `http://localhost:5000/api/admin/users/${editingUser.id}`
+      : 'http://localhost:5000/api/admin/users';
+    const method = isEdit ? 'PUT' : 'POST';
+
+    try {
+      const payload = {
+        ...userForm,
+        department_id: userForm.role === 'NhanVien' ? (userForm.department_id || null) : null
+      };
+
+      const res = await fetch(url, {
+        method,
+        headers: getAuthHeader(),
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+
+      if (res.ok) {
+        alert(isEdit ? 'Cập nhật tài khoản thành công!' : 'Tạo người dùng thành công!');
+        setShowUserModal(false);
+        fetchData();
+      } else {
+        alert(data.message || 'Thao tác thất bại.');
+      }
+    } catch (err) {
+      alert('Không thể kết nối đến máy chủ.');
+    }
+  };
+
+  const handleOpenCreateDept = () => {
+    setEditingDept(null);
+    setDeptForm({ name: '', description: '' });
+    setShowDeptModal(true);
+  };
+
+  const handleOpenEditDept = (dept) => {
+    setEditingDept(dept);
+    setDeptForm({ name: dept.name, description: dept.description || '' });
+    setShowDeptModal(true);
+  };
+
+  const handleSaveDept = async (e) => {
+    e.preventDefault();
+    const isEdit = !!editingDept;
+    const url = isEdit 
+      ? `http://localhost:5000/api/admin/departments/${editingDept.id}`
+      : 'http://localhost:5000/api/admin/departments';
+    const method = isEdit ? 'PUT' : 'POST';
+
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: getAuthHeader(),
+        body: JSON.stringify(deptForm)
+      });
+      const data = await res.json();
+
+      if (res.ok) {
+        alert(isEdit ? 'Cập nhật phòng ban thành công!' : 'Tạo phòng ban thành công!');
+        setShowDeptModal(false);
+        fetchData();
+      } else {
+        alert(data.message || 'Thao tác thất bại.');
+      }
+    } catch (err) {
+      alert('Không thể kết nối máy chủ.');
+    }
+  };
+
+  const handleDeleteDept = async (deptId, deptName) => {
+    if (!window.confirm(`Bạn có chắc chắn muốn xóa phòng ban "${deptName}" không?`)) {
+      return;
+    }
+
+    try {
+      const res = await fetch(`http://localhost:5000/api/admin/departments/${deptId}`, {
+        method: 'DELETE',
+        headers: getAuthHeader()
+      });
+
+      if (res.ok) {
+        alert('Xóa phòng ban thành công!');
+        fetchData();
+      } else {
+        const data = await res.json();
+        alert(data.message || 'Xóa phòng ban thất bại.');
+      }
+    } catch (err) {
+      alert('Lỗi kết nối khi xóa phòng ban.');
+    }
+  };
+
   const handleToggleLockUser = async (userId, currentStatus) => {
-    // Nếu status là 0 hoặc 'LOCKED' -> đổi sang 1, ngược lại đổi sang 0
     const isCurrentlyLocked = currentStatus === 0 || currentStatus === '0' || currentStatus === 'LOCKED';
     const newStatus = isCurrentlyLocked ? 1 : 0;
 
@@ -95,64 +248,13 @@ export default function AdminDashboard() {
       });
 
       if (res.ok) {
-        // Cập nhật giao diện ngay lập tức
         setUsers(prev => prev.map(u => u.id === userId ? { ...u, status: newStatus } : u));
-        fetchData(); // Load lại stats
+        fetchData();
       } else {
-        alert('Thao tác thất bại. Vui lòng thử lại.');
+        alert('Thao tác thất bại.');
       }
     } catch (err) {
       alert('Lỗi kết nối máy chủ.');
-    }
-  };
-
-  // Tạo người dùng mới (FR-03)
-  const handleCreateUser = async (e) => {
-    e.preventDefault();
-    try {
-      const res = await fetch('http://localhost:5000/api/admin/users', {
-        method: 'POST',
-        headers: getAuthHeader(),
-        body: JSON.stringify(newUser)
-      });
-      const data = await res.json();
-
-      if (res.ok) {
-        alert('Tạo người dùng thành công!');
-        setShowUserModal(false);
-        setNewUser({ username: '', email: '', password: '', full_name: '', role: 'NhanVien', department_id: '' });
-        
-        // Gọi lại API để load lại danh sách mới nhất
-        await fetchData();
-      } else {
-        alert(data.message || 'Lỗi khi tạo người dùng.');
-      }
-    } catch (err) {
-      alert('Không thể kết nối đến máy chủ.');
-    }
-  };
-
-  // Tạo phòng ban mới
-  const handleCreateDept = async (e) => {
-    e.preventDefault();
-    try {
-      const res = await fetch('http://localhost:5000/api/admin/departments', {
-        method: 'POST',
-        headers: getAuthHeader(),
-        body: JSON.stringify(newDept)
-      });
-      const data = await res.json();
-
-      if (res.ok) {
-        alert('Tạo phòng ban thành công!');
-        setShowDeptModal(false);
-        setNewDept({ name: '', description: '' });
-        await fetchData();
-      } else {
-        alert(data.message || 'Lỗi khi tạo phòng ban.');
-      }
-    } catch (err) {
-      alert('Không thể tạo phòng ban.');
     }
   };
 
@@ -162,166 +264,248 @@ export default function AdminDashboard() {
     navigate('/login');
   };
 
-  // Helper kiểm tra xem user có bị khóa không
   const isUserLocked = (status) => {
     return status === 0 || status === '0' || status === 'LOCKED' || status === 'INACTIVE';
   };
 
   if (loading) {
     return (
-      <div className="loading-container">
+      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', color: '#64748b' }}>
         <p>Đang tải dữ liệu Quản trị viên...</p>
       </div>
     );
   }
 
   return (
-    <div className="admin-container">
-      {/* Sidebar Navigation */}
-      <aside className="admin-sidebar">
-        <div className="brand-title">
+    <div className="layout-wrapper">
+      <aside className="sidebar">
+        <div className="sidebar-brand">
           <h2>ADMIN PANEL</h2>
-          <span className="brand-subtitle">Hệ Thống Quản Lý Nhóm</span>
+          <p>Hệ Thống Quản Lý Nhóm</p>
         </div>
 
-        <nav className="sidebar-nav">
+        <nav className="sidebar-menu">
           <button 
-            className={`nav-btn ${activeTab === 'overview' ? 'active' : ''}`}
+            className={`menu-item ${activeTab === 'overview' ? 'active' : ''}`}
             onClick={() => setActiveTab('overview')}
           >
             📊 Tổng Quan Hệ Thống
           </button>
+
           <button 
-            className={`nav-btn ${activeTab === 'users' ? 'active' : ''}`}
+            className={`menu-item ${activeTab === 'users' ? 'active' : ''}`}
             onClick={() => setActiveTab('users')}
           >
-            👥 Quản Lý Người Dùng ({users.length})
+            👥 Quản Lý Người Dùng <span className="menu-badge">{users.length}</span>
           </button>
+
           <button 
-            className={`nav-btn ${activeTab === 'departments' ? 'active' : ''}`}
+            className={`menu-item ${activeTab === 'departments' ? 'active' : ''}`}
             onClick={() => setActiveTab('departments')}
           >
             🏢 Quản Lý Phòng Ban ({departments.length})
           </button>
         </nav>
 
-        <div className="logout-wrapper">
+        <div className="sidebar-footer">
           <button className="btn-logout" onClick={handleLogout}>
             🚪 Đăng Xuất
           </button>
         </div>
       </aside>
 
-      {/* Main Content Area */}
-      <main className="admin-main">
-        {error && <div className="error-alert">{error}</div>}
+      <main className="main-content">
+        {error && <div className="alert-error">{error}</div>}
 
-        {/* TAB 1: TỔNG QUAN HỆ THỐNG */}
+        {/* TAB 1: OVERVIEW */}
         {activeTab === 'overview' && (
-          <div>
-            <h1 className="page-title">Tổng Quan Hệ Thống (Dashboard)</h1>
-            <div className="grid-stats">
-              <div className="stat-card">
-                <h3>Tổng Người Dùng</h3>
-                <p className="stat-number">{stats.totalUsers}</p>
+          <div className="tab-pane">
+            <div className="task-page-header page-header-center">
+              <div className="header-text-box">
+                <h1 className="page-main-title">Tổng Quan Hệ Thống</h1>
+                <p className="page-sub-title">Thống kê dữ liệu tài khoản và phòng ban toàn hệ thống.</p>
               </div>
-              <div className="stat-card">
-                <h3>Tài Khoản Hoạt Động</h3>
-                <p className="stat-number active">{stats.activeUsers}</p>
+            </div>
+
+            <div className="stats-cards-grid">
+              <div className="stat-card-v2">
+                <div className="stat-card-info">
+                  <span className="stat-card-label">Tổng Người Dùng</span>
+                  <div className="stat-card-value text-blue">{stats.totalUsers}</div>
+                  <span className="stat-card-sub text-muted">📁 Tài khoản hệ thống</span>
+                </div>
+                <div className="stat-card-icon icon-blue">👥</div>
               </div>
-              <div className="stat-card">
-                <h3>Tài Khoản Bị Khóa</h3>
-                <p className="stat-number locked">{stats.lockedUsers}</p>
+
+              <div className="stat-card-v2">
+                <div className="stat-card-info">
+                  <span className="stat-card-label">Tài Khoản Hoạt Động</span>
+                  <div className="stat-card-value text-green">{stats.activeUsers}</div>
+                  <span className="stat-card-sub text-green">✓ Đang hoạt động</span>
+                </div>
+                <div className="stat-card-icon icon-green">⚡</div>
               </div>
-              <div className="stat-card">
-                <h3>Tổng Phòng Ban</h3>
-                <p className="stat-number dept">{stats.totalDepts}</p>
+
+              <div className="stat-card-v2 card-border-red">
+                <div className="stat-card-info">
+                  <span className="stat-card-label text-red">Tài Khoản Bị Khóa</span>
+                  <div className="stat-card-value text-red">{stats.lockedUsers}</div>
+                  <span className="stat-card-sub text-red">🔒 Tạm khóa</span>
+                </div>
+                <div className="stat-card-icon icon-red">🚫</div>
+              </div>
+
+              <div className="stat-card-v2">
+                <div className="stat-card-info">
+                  <span className="stat-card-label">Tổng Phòng Ban</span>
+                  <div className="stat-card-value">{stats.totalDepts}</div>
+                  <span className="stat-card-sub text-muted">🏢 Đơn vị tổ chức</span>
+                </div>
+                <div className="stat-card-icon icon-lightblue">🏛️</div>
               </div>
             </div>
           </div>
         )}
 
-        {/* TAB 2: QUẢN LÝ NGƯỜI DÙNG */}
+        {/* TAB 2: USERS */}
         {activeTab === 'users' && (
-          <div>
-            <div className="header-flex">
-              <h1 className="page-title">Danh Sách Người Dùng</h1>
-              <button className="btn-primary" onClick={() => setShowUserModal(true)}>
-                + Thêm Người Dùng
+          <div className="tab-pane">
+            <div className="task-page-header page-header-center position-relative-header">
+              <div className="header-text-box">
+                <h1 className="page-main-title">Danh Sách Người Dùng</h1>
+                <p className="page-sub-title">Quản lý, phân quyền và khóa/mở khóa tài khoản thành viên.</p>
+              </div>
+
+              <button className="btn-create-modal btn-modal-absolute" onClick={handleOpenCreateUser}>
+                <span>+</span> Thêm Người Dùng
               </button>
             </div>
 
-            <table className="admin-table">
-              <thead>
-                <tr>
-                  <th>ID</th>
-                  <th>Họ và Tên</th>
-                  <th>Email / Username</th>
-                  <th>Vai Trò</th>
-                  <th>Trạng Thái</th>
-                  <th>Thao Tác</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.length === 0 ? (
+            <div className="task-table-wrapper">
+              <table className="custom-task-table">
+                <thead>
                   <tr>
-                    <td colSpan="6" style={{ textAlign: 'center', padding: '20px' }}>
-                      Chưa có người dùng nào trong cơ sở dữ liệu.
-                    </td>
+                    <th>ID</th>
+                    <th>HỌ VÀ TÊN</th>
+                    <th>EMAIL / USERNAME</th>
+                    <th>VAI TRÒ</th>
+                    <th>PHÒNG BAN</th>
+                    <th>TRẠNG THÁI</th>
+                    <th className="text-right">THAO TÁC</th>
                   </tr>
-                ) : (
-                  users.map((u) => {
-                    const locked = isUserLocked(u.status);
-                    return (
-                      <tr key={u.id}>
-                        <td>#{u.id}</td>
-                        <td><strong>{u.full_name || u.username}</strong></td>
-                        <td>{u.email || u.username}</td>
-                        <td>
-                          <span className={`role-badge ${u.role ? u.role.toLowerCase() : ''}`}>
-                            {u.role}
-                          </span>
-                        </td>
-                        <td>
-                          <span className={`badge ${locked ? 'badge-locked' : 'badge-active'}`}>
-                            {locked ? '🔒 Đã khóa' : '✅ Hoạt động'}
-                          </span>
-                        </td>
-                        <td>
-                          <button 
-                            className={locked ? 'btn-unlock' : 'btn-lock'}
-                            onClick={() => handleToggleLockUser(u.id, u.status)}
-                          >
-                            {locked ? 'Mở khóa' : 'Khóa TK'}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {users.length === 0 ? (
+                    <tr>
+                      <td colSpan="7" style={{ textAlign: 'center', padding: '20px' }}>
+                        Chưa có người dùng nào trong cơ sở dữ liệu.
+                      </td>
+                    </tr>
+                  ) : (
+                    users.map((u) => {
+                      const locked = isUserLocked(u.status);
+                      const isStaff = u.role === 'NhanVien' || u.role === 'NHAN_VIEN';
+                      return (
+                        <tr key={u.id}>
+                          <td>#{u.id}</td>
+                          <td><strong>{u.full_name || u.username}</strong></td>
+                          <td>{u.email || u.username}</td>
+                          <td>
+                            <span className="badge-status badge-in-progress">
+                              {u.role}
+                            </span>
+                          </td>
+                          <td>
+                            {isStaff ? (
+                              <strong>{u.department_name || 'Chưa xếp'}</strong>
+                            ) : (
+                              <span style={{ color: '#94a3b8' }}>-</span>
+                            )}
+                          </td>
+                          <td>
+                            <span className={`badge-status ${locked ? 'badge-overdue' : 'badge-completed'}`}>
+                              {locked ? '🔒 Đã khóa' : '✓ Hoạt động'}
+                            </span>
+                          </td>
+                          <td className="text-right">
+                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                              <button 
+                                className="btn-modal-cancel"
+                                style={{ padding: '6px 12px', fontSize: '12.5px' }}
+                                onClick={() => handleOpenEditUser(u)}
+                              >
+                                ✏️ Sửa
+                              </button>
+
+                              <button 
+                                className={locked ? 'btn-approve-custom' : 'btn-reject-custom'}
+                                style={{ padding: '6px 12px', fontSize: '12.5px' }}
+                                onClick={() => handleToggleLockUser(u.id, u.status)}
+                              >
+                                {locked ? 'Mở khóa' : 'Khóa TK'}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
 
-        {/* TAB 3: QUẢN LÝ PHÒNG BAN */}
+        {/* TAB 3: DEPARTMENTS */}
         {activeTab === 'departments' && (
-          <div>
-            <div className="header-flex">
-              <h1 className="page-title">Danh Sách Phòng Ban</h1>
-              <button className="btn-primary" onClick={() => setShowDeptModal(true)}>
-                + Thêm Phòng Ban
+          <div className="tab-pane">
+            <div className="task-page-header page-header-center position-relative-header">
+              <div className="header-text-box">
+                <h1 className="page-main-title">Danh Sách Phòng Ban</h1>
+                <p className="page-sub-title">Quản lý sơ đồ phòng ban và các đơn vị trực thuộc.</p>
+              </div>
+
+              <button className="btn-create-modal btn-modal-absolute" onClick={handleOpenCreateDept}>
+                <span>+</span> Thêm Phòng Ban
               </button>
             </div>
 
-            <div className="grid-dept">
+            <div className="projects-grid">
               {departments.length === 0 ? (
-                <p>Chưa có phòng ban nào được khởi tạo.</p>
+                <div className="content-card" style={{ gridColumn: '1 / -1', textAlign: 'center' }}>
+                  <p style={{ color: '#64748b' }}>Chưa có phòng ban nào được khởi tạo.</p>
+                </div>
               ) : (
                 departments.map((dept) => (
-                  <div key={dept.id} className="card-dept">
-                    <h3>🏢 {dept.name}</h3>
-                    <p>{dept.description || 'Chưa có mô tả'}</p>
+                  <div 
+                    key={dept.id} 
+                    className="project-card" 
+                    onClick={() => handleOpenDeptEmployeesModal(dept)}
+                    style={{ cursor: 'pointer' }}
+                  >
+                    <h3 className="project-card-title">🏢 {dept.name}</h3>
+                    <p className="project-card-desc">{dept.description || 'Chưa có mô tả chi tiết.'}</p>
+                    
+                    <div 
+                      className="project-card-footer" 
+                      style={{ marginTop: '16px', justifyContent: 'flex-end', gap: '8px' }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button 
+                        className="btn-modal-cancel" 
+                        style={{ padding: '6px 12px', fontSize: '12.5px' }}
+                        onClick={() => handleOpenEditDept(dept)}
+                      >
+                        ✏️ Sửa
+                      </button>
+                      <button 
+                        className="btn-reject-custom" 
+                        style={{ padding: '6px 12px', fontSize: '12.5px' }}
+                        onClick={() => handleDeleteDept(dept.id, dept.name)}
+                      >
+                        🗑️ Xóa
+                      </button>
+                    </div>
                   </div>
                 ))
               )}
@@ -330,87 +514,198 @@ export default function AdminDashboard() {
         )}
       </main>
 
-      {/* MODAL THÊM NGƯỜI DÙNG */}
-      {showUserModal && (
-        <div className="modal-overlay">
-          <div className="modal-content">
-            <h2>Thêm Tài Khoản Mới</h2>
-            <form onSubmit={handleCreateUser}>
-              <div className="form-group">
-                <label>Họ và Tên:</label>
+      {/* MODAL POPUP DANH SÁCH NHÂN VIÊN THUỘC PHÒNG BAN */}
+      {showDeptEmpModal && selectedDeptForEmps && (
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ width: '680px' }}>
+            <div className="modal-header">
+              <div className="modal-header-title">
+                <span className="modal-icon-plus">👥</span>
+                <h2>Danh Sách Nhân Viên - {selectedDeptForEmps.name}</h2>
+              </div>
+              <button className="modal-close-btn" onClick={() => setShowDeptEmpModal(false)}>✕</button>
+            </div>
+
+            <div className="modal-detail-scroll-body" style={{ padding: '20px' }}>
+              {loadingDeptEmps ? (
+                <div style={{ textAlign: 'center', padding: '30px', color: '#64748b' }}>
+                  ⏳ Đang tải danh sách nhân sự...
+                </div>
+              ) : deptEmployeesList.length > 0 ? (
+                <table className="custom-task-table" style={{ width: '100%' }}>
+                  <thead>
+                    <tr>
+                      <th style={{ textAlign: 'left' }}>HỌ VÀ TÊN</th>
+                      <th style={{ textAlign: 'left' }}>TÀI KHOẢN</th>
+                      <th style={{ textAlign: 'left' }}>EMAIL</th>
+                      <th style={{ textAlign: 'center' }}>VAI TRÒ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {deptEmployeesList.map((emp) => (
+                      <tr key={emp.id}>
+                        <td style={{ fontWeight: '700', color: '#0f172a' }}>
+                          👤 {emp.full_name}
+                        </td>
+                        <td style={{ color: '#475569', fontSize: '13px' }}>{emp.username}</td>
+                        <td style={{ color: '#475569', fontSize: '13px' }}>{emp.email || 'Chưa có email'}</td>
+                        <td style={{ textAlign: 'center' }}>
+                          <span className="badge-status badge-in-progress" style={{ fontSize: '11px', padding: '2px 8px' }}>
+                            {emp.role}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <div style={{ padding: '30px', textAlign: 'center', color: '#64748b', background: '#f8fafc', borderRadius: '8px', border: '1px dashed #cbd5e1' }}>
+                  📂 Chưa có nhân viên nào thuộc phòng ban <strong>{selectedDeptForEmps.name}</strong>.
+                </div>
+              )}
+
+              <div className="modal-footer-actions" style={{ marginTop: '20px' }}>
+                <button type="button" className="btn-modal-cancel" onClick={() => setShowDeptEmpModal(false)}>
+                  Đóng
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL THÊM / SỬA PHÒNG BAN */}
+      {showDeptModal && (
+        <div className="modal-backdrop">
+          <div className="modal-card">
+            <div className="modal-header">
+              <div className="modal-header-title">
+                <span className="modal-icon-plus">{editingDept ? '✏️' : '➕'}</span>
+                <h2>{editingDept ? 'Sửa Thông Tin Phòng Ban' : 'Tạo Phòng Ban Mới'}</h2>
+              </div>
+              <button className="modal-close-btn" onClick={() => setShowDeptModal(false)}>✕</button>
+            </div>
+
+            <form onSubmit={handleSaveDept} className="modal-body-form">
+              <div className="form-field-group">
+                <label>Tên Phòng Ban *</label>
                 <input 
                   type="text" 
+                  className="modal-text-input"
                   required 
-                  value={newUser.full_name}
-                  onChange={(e) => setNewUser({ ...newUser, full_name: e.target.value })}
+                  value={deptForm.name}
+                  onChange={(e) => setDeptForm({ ...deptForm, name: e.target.value })}
                 />
-              </div>
-              <div className="form-group">
-                <label>Tên đăng nhập / Email:</label>
-                <input 
-                  type="text" 
-                  required 
-                  value={newUser.username}
-                  onChange={(e) => setNewUser({ ...newUser, username: e.target.value, email: e.target.value })}
-                />
-              </div>
-              <div className="form-group">
-                <label>Mật khẩu:</label>
-                <input 
-                  type="password" 
-                  required 
-                  value={newUser.password}
-                  onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
-                />
-              </div>
-              <div className="form-group">
-                <label>Vai Trò (RBAC):</label>
-                <select 
-                  value={newUser.role}
-                  onChange={(e) => setNewUser({ ...newUser, role: e.target.value })}
-                >
-                  <option value="NhanVien">Nhân viên</option>
-                  <option value="GiamDoc">Giám đốc</option>
-                  <option value="Admin">Admin</option>
-                </select>
               </div>
 
-              <div className="modal-actions">
-                <button type="button" className="btn-cancel" onClick={() => setShowUserModal(false)}>Hủy</button>
-                <button type="submit" className="btn-primary">Lưu Tài Khoản</button>
+              <div className="form-field-group">
+                <label>Mô tả</label>
+                <textarea 
+                  className="modal-text-input"
+                  rows="3"
+                  value={deptForm.description}
+                  onChange={(e) => setDeptForm({ ...deptForm, description: e.target.value })}
+                />
+              </div>
+
+              <div className="modal-footer-actions">
+                <button type="button" className="btn-modal-cancel" onClick={() => setShowDeptModal(false)}>Hủy</button>
+                <button type="submit" className="btn-modal-submit">
+                  {editingDept ? 'Cập Nhật' : 'Tạo Phòng Ban'}
+                </button>
               </div>
             </form>
           </div>
         </div>
       )}
 
-      {/* MODAL THÊM PHÒNG BAN */}
-      {showDeptModal && (
-        <div className="modal-overlay">
-          <div className="modal-content">
-            <h2>Tạo Phòng Ban Mới</h2>
-            <form onSubmit={handleCreateDept}>
-              <div className="form-group">
-                <label>Tên Phòng Ban:</label>
+      {/* MODAL THÊM / SỬA USER */}
+      {showUserModal && (
+        <div className="modal-backdrop">
+          <div className="modal-card">
+            <div className="modal-header">
+              <div className="modal-header-title">
+                <span className="modal-icon-plus">{editingUser ? '✏️' : '➕'}</span>
+                <h2>{editingUser ? 'Sửa Thông Tin Người Dùng' : 'Thêm Tài Khoản Mới'}</h2>
+              </div>
+              <button className="modal-close-btn" onClick={() => setShowUserModal(false)}>✕</button>
+            </div>
+
+            <form onSubmit={handleSaveUser} className="modal-body-form">
+              <div className="form-field-group">
+                <label>Họ và Tên *</label>
                 <input 
                   type="text" 
+                  className="modal-text-input"
                   required 
-                  value={newDept.name}
-                  onChange={(e) => setNewDept({ ...newDept, name: e.target.value })}
-                />
-              </div>
-              <div className="form-group">
-                <label>Mô tả:</label>
-                <textarea 
-                  style={{ height: '80px' }}
-                  value={newDept.description}
-                  onChange={(e) => setNewDept({ ...newDept, description: e.target.value })}
+                  value={userForm.full_name}
+                  onChange={(e) => setUserForm({ ...userForm, full_name: e.target.value })}
                 />
               </div>
 
-              <div className="modal-actions">
-                <button type="button" className="btn-cancel" onClick={() => setShowDeptModal(false)}>Hủy</button>
-                <button type="submit" className="btn-primary">Tạo Phòng Ban</button>
+              <div className="form-field-group">
+                <label>Tên đăng nhập / Email *</label>
+                <input 
+                  type="text" 
+                  className="modal-text-input"
+                  required 
+                  value={userForm.username}
+                  onChange={(e) => setUserForm({ ...userForm, username: e.target.value, email: e.target.value })}
+                />
+              </div>
+
+              <div className="form-two-cols">
+                {!editingUser && (
+                  <div className="form-field-group">
+                    <label>Mật khẩu *</label>
+                    <input 
+                      type="password" 
+                      className="modal-text-input"
+                      required={!editingUser}
+                      value={userForm.password}
+                      onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
+                    />
+                  </div>
+                )}
+
+                <div className="form-field-group" style={{ gridColumn: editingUser ? 'span 2' : 'span 1' }}>
+                  <label>Vai Trò (RBAC) *</label>
+                  <select 
+                    className="modal-select-input"
+                    value={userForm.role}
+                    onChange={(e) => setUserForm({ ...userForm, role: e.target.value, department_id: '' })}
+                  >
+                    <option value="NhanVien">Nhân viên</option>
+                    <option value="GiamDoc">Giám đốc</option>
+                    <option value="Admin">Admin</option>
+                  </select>
+                </div>
+              </div>
+
+              {userForm.role === 'NhanVien' && (
+                <div className="form-field-group">
+                  <label>Phòng Ban *</label>
+                  <select 
+                    className="modal-select-input"
+                    value={userForm.department_id}
+                    onChange={(e) => setUserForm({ ...userForm, department_id: e.target.value })}
+                    required
+                  >
+                    <option value="">-- Chọn phòng ban --</option>
+                    {departments.map((dept) => (
+                      <option key={dept.id} value={dept.id}>
+                        {dept.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="modal-footer-actions">
+                <button type="button" className="btn-modal-cancel" onClick={() => setShowUserModal(false)}>Hủy</button>
+                <button type="submit" className="btn-modal-submit">
+                  {editingUser ? 'Cập Nhật' : 'Lưu Tài Khoản'}
+                </button>
               </div>
             </form>
           </div>

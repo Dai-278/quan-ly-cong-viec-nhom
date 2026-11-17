@@ -7,7 +7,6 @@ const apiClient = axios.create({
   },
 });
 
-// Tự động gắn Token vào Header nếu đã đăng nhập
 apiClient.interceptors.request.use((config) => {
   const token = localStorage.getItem('token');
   if (token) {
