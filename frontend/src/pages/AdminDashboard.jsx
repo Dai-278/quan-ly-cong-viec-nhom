@@ -21,6 +21,7 @@ export default function AdminDashboard() {
   // States Form Thêm / Sửa Người Dùng
   const [showUserModal, setShowUserModal] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
+  const [showUserPassword, setShowUserPassword] = useState(false);
   const [userForm, setUserForm] = useState({
     username: '',
     email: '',
@@ -95,7 +96,6 @@ export default function AdminDashboard() {
     setShowDeptEmpModal(true);
     setLoadingDeptEmps(true);
 
-    // Sử dụng ID phòng ban hoặc mã hóa Tên phòng ban để làm tham số dự phòng
     const param = dept.id ? dept.id : encodeURIComponent(dept.name);
 
     try {
@@ -116,6 +116,7 @@ export default function AdminDashboard() {
 
   const handleOpenCreateUser = () => {
     setEditingUser(null);
+    setShowUserPassword(false);
     setUserForm({
       username: '',
       email: '',
@@ -129,6 +130,7 @@ export default function AdminDashboard() {
 
   const handleOpenEditUser = (user) => {
     setEditingUser(user);
+    setShowUserPassword(false);
     setUserForm({
       username: user.username || '',
       email: user.email || '',
@@ -143,6 +145,13 @@ export default function AdminDashboard() {
   const handleSaveUser = async (e) => {
     e.preventDefault();
     const isEdit = !!editingUser;
+
+    // Kiểm tra độ dài mật khẩu nếu người dùng có nhập mật khẩu
+    if (userForm.password && userForm.password.trim().length > 0 && userForm.password.trim().length < 6) {
+      alert('Mật khẩu phải có ít nhất 6 ký tự.');
+      return;
+    }
+
     const url = isEdit 
       ? `http://localhost:5000/api/admin/users/${editingUser.id}`
       : 'http://localhost:5000/api/admin/users';
@@ -151,6 +160,7 @@ export default function AdminDashboard() {
     try {
       const payload = {
         ...userForm,
+        password: userForm.password ? userForm.password.trim() : '',
         department_id: userForm.role === 'NhanVien' ? (userForm.department_id || null) : null
       };
 
@@ -162,7 +172,13 @@ export default function AdminDashboard() {
       const data = await res.json();
 
       if (res.ok) {
-        alert(isEdit ? 'Cập nhật tài khoản thành công!' : 'Tạo người dùng thành công!');
+        alert(
+          isEdit
+            ? payload.password
+              ? 'Cập nhật thông tin và đặt lại mật khẩu thành công!'
+              : 'Cập nhật tài khoản thành công!'
+            : 'Tạo người dùng thành công!'
+        );
         setShowUserModal(false);
         fetchData();
       } else {
@@ -209,7 +225,7 @@ export default function AdminDashboard() {
         alert(data.message || 'Thao tác thất bại.');
       }
     } catch (err) {
-      alert('Không thể kết nối máy chủ.');
+      alert('Không thể kết nối đến máy chủ.');
     }
   };
 
@@ -654,32 +670,47 @@ export default function AdminDashboard() {
                 />
               </div>
 
-              <div className="form-two-cols">
-                {!editingUser && (
-                  <div className="form-field-group">
-                    <label>Mật khẩu *</label>
-                    <input 
-                      type="password" 
-                      className="modal-text-input"
-                      required={!editingUser}
-                      value={userForm.password}
-                      onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
-                    />
-                  </div>
-                )}
-
-                <div className="form-field-group" style={{ gridColumn: editingUser ? 'span 2' : 'span 1' }}>
-                  <label>Vai Trò (RBAC) *</label>
-                  <select 
-                    className="modal-select-input"
-                    value={userForm.role}
-                    onChange={(e) => setUserForm({ ...userForm, role: e.target.value, department_id: '' })}
+              <div className="form-field-group">
+                <label>
+                  {editingUser
+                    ? 'Đặt lại mật khẩu mới (Để trống nếu giữ nguyên mật khẩu cũ)'
+                    : 'Mật khẩu *'}
+                </label>
+                <div className="password-input-wrapper">
+                  <input 
+                    type={showUserPassword ? 'text' : 'password'}
+                    className="modal-text-input"
+                    placeholder={
+                      editingUser
+                        ? 'Nhập mật khẩu mới (tối thiểu 6 ký tự)...'
+                        : 'Nhập mật khẩu...'
+                    }
+                    required={!editingUser}
+                    value={userForm.password}
+                    onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
+                  />
+                  <button
+                    type="button"
+                    className="toggle-password-btn"
+                    onClick={() => setShowUserPassword(!showUserPassword)}
+                    tabIndex="-1"
                   >
-                    <option value="NhanVien">Nhân viên</option>
-                    <option value="GiamDoc">Giám đốc</option>
-                    <option value="Admin">Admin</option>
-                  </select>
+                    {showUserPassword ? 'Ẩn' : 'Hiện'}
+                  </button>
                 </div>
+              </div>
+
+              <div className="form-field-group">
+                <label>Vai Trò (RBAC) *</label>
+                <select 
+                  className="modal-select-input"
+                  value={userForm.role}
+                  onChange={(e) => setUserForm({ ...userForm, role: e.target.value, department_id: '' })}
+                >
+                  <option value="NhanVien">Nhân viên</option>
+                  <option value="GiamDoc">Giám đốc</option>
+                  <option value="Admin">Admin</option>
+                </select>
               </div>
 
               {userForm.role === 'NhanVien' && (

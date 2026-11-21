@@ -1,3 +1,4 @@
+import bcrypt from 'bcryptjs';
 import db from '../../config/db.js';
 
 /**
@@ -41,7 +42,6 @@ export const getEmployeesByDepartment = async (req, res) => {
     const rawId = req.params.id;
     const numericId = Number(rawId) || 0;
 
-    // Lấy thông tin nhân viên theo ID phòng ban hoặc tên phòng ban
     const [employees] = await db.query(
       `SELECT 
         u.id, 
@@ -73,6 +73,52 @@ export const getEmployeesByDepartment = async (req, res) => {
       success: false, 
       message: 'Lỗi máy chủ khi lấy danh sách nhân viên thuộc phòng ban.', 
       error: error.message 
+    });
+  }
+};
+
+/**
+ * @desc    Cập nhật thông tin người dùng & Đặt lại mật khẩu mới (nếu có nhập)
+ * @route   PUT /api/admin/users/:id
+ * @access  Private (Admin)
+ */
+export const updateUser = async (req, res) => {
+  try {
+    const userId = req.params.id;
+    const { full_name, username, email, role, department_id, password } = req.body;
+
+    if (!full_name || !username) {
+      return res.status(400).json({ message: 'Vui lòng nhập đầy đủ họ tên và tên đăng nhập.' });
+    }
+
+    const deptId = role === 'NhanVien' ? (department_id || null) : null;
+
+    // 1. Cập nhật thông tin cơ bản
+    await db.query(
+      `UPDATE users 
+       SET full_name = ?, username = ?, email = ?, role = ?, department_id = ?
+       WHERE id = ?`,
+      [full_name.trim(), username.trim(), (email || username).trim(), role, deptId, userId]
+    );
+
+    // 2. Nếu Admin có nhập mật khẩu mới -> Mã hóa bcrypt và cập nhật mật khẩu
+    if (password && password.trim() !== '') {
+      if (password.trim().length < 6) {
+        return res.status(422).json({ message: 'Mật khẩu mới phải có ít nhất 6 ký tự.' });
+      }
+      const hashedPassword = await bcrypt.hash(password.trim(), 10);
+      await db.query('UPDATE users SET password = ? WHERE id = ?', [hashedPassword, userId]);
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: 'Cập nhật thông tin người dùng thành công.'
+    });
+  } catch (error) {
+    console.error('Lỗi updateUser:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Lỗi máy chủ khi cập nhật thông tin người dùng.'
     });
   }
 };

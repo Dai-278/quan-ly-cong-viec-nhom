@@ -38,7 +38,6 @@ router.get('/departments/:id/employees', async (req, res) => {
     const param = req.params.id;
     const numericId = Number(param) || 0;
 
-    // Lấy thông tin nhân viên trực tiếp ngay trong router để tránh lỗi import controller
     const [employees] = await db.query(
       `SELECT 
         u.id, 
@@ -81,7 +80,7 @@ router.post('/users', async (req, res) => {
 
     const [existing] = await db.query(
       'SELECT id FROM users WHERE username = ? OR email = ?',
-      [username, email || username]
+      [username.trim(), (email || username).trim()]
     );
 
     if (existing.length > 0) {
@@ -89,19 +88,19 @@ router.post('/users', async (req, res) => {
     }
 
     const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(password, salt);
+    const hashedPassword = await bcrypt.hash(password.trim(), salt);
 
     let mapRole = 'NhanVien';
     if (role === 'Giám đốc' || role === 'GiamDoc' || role === 'GIAM_DOC') mapRole = 'GiamDoc';
     else if (role === 'Admin' || role === 'ADMIN') mapRole = 'Admin';
 
-    const userEmail = email || `${username}@gmail.com`;
-    const userFullName = full_name || username;
-    const deptId = department_id ? Number(department_id) : null;
+    const userEmail = (email || `${username}@gmail.com`).trim();
+    const userFullName = (full_name || username).trim();
+    const deptId = mapRole === 'NhanVien' && department_id ? Number(department_id) : null;
 
     const [result] = await db.query(
       'INSERT INTO users (username, email, password, full_name, role, status, department_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [username, userEmail, hashedPassword, userFullName, mapRole, 1, deptId]
+      [username.trim(), userEmail, hashedPassword, userFullName, mapRole, 1, deptId]
     );
 
     return res.status(201).json({ message: 'Tạo tài khoản thành công!', userId: result.insertId });
@@ -125,11 +124,24 @@ router.patch('/users/:id/status', async (req, res) => {
   }
 });
 
-// PUT /api/admin/users/:id - Cập nhật thông tin người dùng
+// PUT /api/admin/users/:id - Cập nhật thông tin người dùng & Đặt lại mật khẩu mới (nếu có)
 router.put('/users/:id', async (req, res) => {
   try {
     const userId = req.params.id;
-    const { full_name, username, email, role, department_id } = req.body;
+    const { full_name, username, email, role, department_id, password } = req.body;
+
+    if (!username || !username.trim()) {
+      return res.status(400).json({ message: 'Tên đăng nhập không được để trống.' });
+    }
+
+    const [existing] = await db.query(
+      'SELECT id FROM users WHERE (username = ? OR email = ?) AND id != ?',
+      [username.trim(), (email || username).trim(), userId]
+    );
+
+    if (existing.length > 0) {
+      return res.status(409).json({ message: 'Tên đăng nhập hoặc Email này đã thuộc về tài khoản khác!' });
+    }
 
     let mapRole = 'NhanVien';
     if (role === 'Giám đốc' || role === 'GiamDoc' || role === 'GIAM_DOC') mapRole = 'GiamDoc';
@@ -139,11 +151,21 @@ router.put('/users/:id', async (req, res) => {
 
     await db.query(
       'UPDATE users SET full_name = ?, username = ?, email = ?, role = ?, department_id = ? WHERE id = ?',
-      [full_name || username, username, email || `${username}@gmail.com`, mapRole, deptId, userId]
+      [(full_name || username).trim(), username.trim(), (email || username).trim(), mapRole, deptId, userId]
     );
+
+    if (password && password.trim() !== '') {
+      if (password.trim().length < 6) {
+        return res.status(422).json({ message: 'Mật khẩu mới phải có ít nhất 6 ký tự.' });
+      }
+      const salt = await bcrypt.genSalt(10);
+      const hashedPassword = await bcrypt.hash(password.trim(), salt);
+      await db.query('UPDATE users SET password = ? WHERE id = ?', [hashedPassword, userId]);
+    }
 
     return res.status(200).json({ message: 'Cập nhật thông tin tài khoản thành công!' });
   } catch (error) {
+    console.error('Lỗi khi cập nhật user:', error);
     return res.status(500).json({ message: 'Lỗi server khi cập nhật tài khoản.' });
   }
 });
