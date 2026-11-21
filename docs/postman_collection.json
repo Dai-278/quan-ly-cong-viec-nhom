@@ -1,0 +1,311 @@
+{
+  "info": {
+    "name": "Hệ thống Quản lý Công việc - API Collection",
+    "description": "Bộ sưu tập API đầy đủ cho 4 phân hệ: Auth, Admin, Director và Employee.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:5000"
+    },
+    {
+      "key": "token",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Auth (Xác thực)",
+      "item": [
+        {
+          "name": "Đăng nhập hệ thống",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"nhanvienb\",\n  \"password\": \"123456\"\n}"
+            },
+            "url": "{{base_url}}/api/auth/login"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Admin (Quản trị hệ thống)",
+      "item": [
+        {
+          "name": "Lấy danh sách người dùng",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/admin/users"
+          }
+        },
+        {
+          "name": "Tạo người dùng mới",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"nguyenvanc\",\n  \"email\": \"nguyenvanc@company.com\",\n  \"password\": \"123456\",\n  \"full_name\": \"Nguyễn Văn C\",\n  \"role\": \"NhanVien\",\n  \"department_id\": 1\n}"
+            },
+            "url": "{{base_url}}/api/admin/users"
+          }
+        },
+        {
+          "name": "Cập nhật thông tin người dùng",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"full_name\": \"Nguyễn Văn C (Updated)\",\n  \"username\": \"nguyenvanc\",\n  \"email\": \"nguyenvanc@company.com\",\n  \"role\": \"NhanVien\",\n  \"department_id\": 1,\n  \"password\": \"\"\n}"
+            },
+            "url": "{{base_url}}/api/admin/users/1"
+          }
+        },
+        {
+          "name": "Khóa / Mở khóa tài khoản",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": 0\n}"
+            },
+            "url": "{{base_url}}/api/admin/users/1/status"
+          }
+        },
+        {
+          "name": "Lấy danh sách phòng ban",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/admin/departments"
+          }
+        },
+        {
+          "name": "Lấy nhân viên thuộc phòng ban",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/admin/departments/1/employees"
+          }
+        },
+        {
+          "name": "Tạo phòng ban mới",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Phòng Kỹ thuật\",\n  \"description\": \"Phát triển và vận hành hệ thống\"\n}"
+            },
+            "url": "{{base_url}}/api/admin/departments"
+          }
+        },
+        {
+          "name": "Cập nhật phòng ban",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Phòng Công nghệ thông tin\",\n  \"description\": \"Phát triển phần mềm nội bộ\"\n}"
+            },
+            "url": "{{base_url}}/api/admin/departments/1"
+          }
+        },
+        {
+          "name": "Xóa phòng ban",
+          "request": {
+            "method": "DELETE",
+            "url": "{{base_url}}/api/admin/departments/1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Director (Giám đốc / Quản lý)",
+      "item": [
+        {
+          "name": "Xem Dashboard thống kê",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{base_url}}/api/director/dashboard"
+          }
+        },
+        {
+          "name": "Lấy danh sách nhân viên",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{base_url}}/api/director/employees"
+          }
+        },
+        {
+          "name": "Lấy danh sách dự án",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{base_url}}/api/director/projects"
+          }
+        },
+        {
+          "name": "Tạo dự án mới",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Xây dựng Hệ thống Quản lý Nội bộ\",\n  \"description\": \"Triển khai web app quản lý công việc\",\n  \"deadline\": \"2026-12-31\"\n}"
+            },
+            "url": "{{base_url}}/api/director/projects"
+          }
+        },
+        {
+          "name": "Lấy danh sách tất cả công việc",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{base_url}}/api/director/tasks"
+          }
+        },
+        {
+          "name": "Tạo và giao công việc mới",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Thiết kế CSDL MySQL\",\n  \"description\": \"Tạo các bảng dữ liệu chuẩn hóa\",\n  \"assignee_id\": 2,\n  \"project_id\": 1,\n  \"deadline\": \"2026-11-30\"\n}"
+            },
+            "url": "{{base_url}}/api/director/tasks"
+          }
+        },
+        {
+          "name": "Cập nhật công việc",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Thiết kế CSDL MySQL và API\",\n  \"deadline\": \"2026-12-05\"\n}"
+            },
+            "url": "{{base_url}}/api/director/tasks/1"
+          }
+        },
+        {
+          "name": "Xóa công việc",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{base_url}}/api/director/tasks/1"
+          }
+        },
+        {
+          "name": "Nghiệm thu / Duyệt kết quả công việc",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"task_id\": 1,\n  \"status\": \"APPROVED\",\n  \"feedback\": \"Hoàn thành tốt, đạt yêu cầu.\"\n}"
+            },
+            "url": "{{base_url}}/api/director/tasks/1/review"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Employee (Nhân viên thực hiện)",
+      "item": [
+        {
+          "name": "Lấy danh sách công việc được giao",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{base_url}}/api/employee/tasks"
+          }
+        },
+        {
+          "name": "Xem chi tiết một công việc",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" }
+            ],
+            "url": "{{base_url}}/api/employee/tasks/1"
+          }
+        },
+        {
+          "name": "Cập nhật phần trăm tiến độ",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"progress\": 75\n}"
+            },
+            "url": "{{base_url}}/api/employee/tasks/1/progress"
+          }
+        },
+        {
+          "name": "Nộp bài / Gửi kết quả nghiệm thu",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"report_note\": \"Em đã hoàn thành đầy đủ giao diện và API theo yêu cầu.\",\n  \"attachment_url\": \"https://drive.google.com/file/d/example\"\n}"
+            },
+            "url": "{{base_url}}/api/employee/tasks/1/submit"
+          }
+        }
+      ]
+    }
+  ]
+}
