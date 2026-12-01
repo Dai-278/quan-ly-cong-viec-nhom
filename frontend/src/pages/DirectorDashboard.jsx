@@ -9,7 +9,14 @@ import {
   getEmployees
 } from '../services/directorService';
 
-// Hàm helper tính toán trạng thái chuẩn (Ưu tiên Chờ kiểm tra & Hoàn thành lên trước Quá hạn)
+const notifyLocal = (type, title, message) => {
+  window.dispatchEvent(
+    new CustomEvent('local-notification', {
+      detail: { type, title, message },
+    })
+  );
+};
+
 const computeRealStatus = (task) => {
   const statusUpper = String(task.status || '').toUpperCase();
   if (statusUpper === 'COMPLETED' || statusUpper === 'HOAN_THANH') return 'COMPLETED';
@@ -26,36 +33,20 @@ const computeRealStatus = (task) => {
 const renderStatusBadge = (status) => {
   switch (status) {
     case 'IN_PROGRESS':
-      return (
-        <span className="badge-status badge-in-progress">
-          <span className="badge-icon">🔄</span> Đang thực hiện
-        </span>
-      );
+      return <span className="badge-status badge-in-progress">🔄 Đang thực hiện</span>;
     case 'CHO_KIEM_TRA':
       return (
         <span className="badge-status badge-pending-review" style={{ backgroundColor: '#fffbeebc', color: '#b45309', border: '1px solid #fde68a' }}>
-          <span className="badge-icon">⚙️</span> Chờ kiểm tra
+          ⏳ Chờ kiểm tra
         </span>
       );
     case 'COMPLETED':
-      return (
-        <span className="badge-status badge-completed">
-          <span className="badge-icon">✓</span> Hoàn thành
-        </span>
-      );
+      return <span className="badge-status badge-completed">✓ Hoàn thành</span>;
     case 'QUA_HAN':
     case 'OVERDUE':
-      return (
-        <span className="badge-status badge-overdue">
-          <span className="badge-icon">🕒</span> Quá hạn
-        </span>
-      );
+      return <span className="badge-status badge-overdue">⚠️ Quá hạn</span>;
     default:
-      return (
-        <span className="badge-status badge-in-progress">
-          <span className="badge-icon">🔄</span> Đang thực hiện
-        </span>
-      );
+      return <span className="badge-status badge-in-progress">🔄 Đang thực hiện</span>;
   }
 };
 
@@ -97,6 +88,10 @@ export default function DirectorDashboard() {
   const [editingTask, setEditingTask] = useState(null);
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [selectedTaskDetail, setSelectedTaskDetail] = useState(null);
+
+  const [taskComments, setTaskComments] = useState([]);
+  const [directorComment, setDirectorComment] = useState('');
+  const [sendingDirectorComment, setSendingDirectorComment] = useState(false);
 
   const [employees, setEmployees] = useState([]);
   const [departments, setDepartments] = useState([]);
@@ -201,6 +196,14 @@ export default function DirectorDashboard() {
     loadDataByTab();
   }, [activeTab]);
 
+  useEffect(() => {
+    const handleSocketRefresh = () => {
+      loadDataByTab();
+    };
+    window.addEventListener('socket-refresh', handleSocketRefresh);
+    return () => window.removeEventListener('socket-refresh', handleSocketRefresh);
+  });
+
   const handleLogout = () => {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
@@ -212,12 +215,21 @@ export default function DirectorDashboard() {
     try {
       const payload = { ...createForm, assigned_to: Number(createForm.assigned_to) };
       await createTask(payload);
-      alert('✅ Tạo và phân công công việc thành công!');
+
+      const assignedEmp = employees.find(emp => Number(emp.id) === Number(createForm.assigned_to));
+      const empName = assignedEmp ? assignedEmp.full_name : `Nhân viên #${createForm.assigned_to}`;
+
+      notifyLocal(
+        'TASK_APPROVED',
+        'Giao việc thành công!',
+        `Đã phân công nhiệm vụ "${createForm.title}" cho ${empName}.`
+      );
+
       setIsModalOpen(false);
       setCreateForm({ title: '', description: '', assigned_to: employees.length > 0 ? employees[0].id : '', due_date: '' });
       loadDataByTab();
     } catch (err) {
-      alert('❌ Lỗi khi phân công công việc.');
+      notifyLocal('TASK_REJECTED', 'Lỗi phân công', 'Không thể tạo công việc lúc này. Vui lòng thử lại.');
     }
   };
 
@@ -244,15 +256,15 @@ export default function DirectorDashboard() {
       });
 
       if (res.ok) {
-        alert('✅ Cập nhật công việc thành công!');
+        notifyLocal('TASK_APPROVED', 'Cập nhật thành công', `Đã lưu thay đổi cho công việc "${editForm.title}".`);
         setIsEditModalOpen(false);
         loadDataByTab();
       } else {
         const data = await res.json();
-        alert(data.message || 'Cập nhật thất bại.');
+        notifyLocal('TASK_REJECTED', 'Cập nhật thất bại', data.message || 'Vui lòng kiểm tra lại thông tin.');
       }
     } catch (err) {
-      alert('❌ Lỗi kết nối máy chủ.');
+      notifyLocal('TASK_REJECTED', 'Lỗi kết nối', 'Không thể kết nối tới máy chủ.');
     }
   };
 
@@ -266,17 +278,54 @@ export default function DirectorDashboard() {
       });
 
       if (res.ok) {
-        alert('✅ Xóa công việc thành công!');
+        notifyLocal('TASK_APPROVED', 'Đã xóa công việc', `Công việc "${taskTitle}" đã được xóa khỏi hệ thống.`);
         loadDataByTab();
       }
     } catch (err) {
-      alert('❌ Lỗi kết nối khi xóa công việc.');
+      notifyLocal('TASK_REJECTED', 'Lỗi xóa công việc', 'Không thể kết nối máy chủ khi xóa.');
     }
   };
 
-  const handleOpenDetailModal = (task) => {
+  const handleOpenDetailModal = async (task) => {
     setSelectedTaskDetail(task);
+    setTaskComments([]);
+    setDirectorComment('');
     setIsDetailModalOpen(true);
+
+    try {
+      const res = await fetch(`http://localhost:5000/api/employee/tasks/${task.id}/comments`, {
+        headers: getAuthHeader(),
+      });
+      const data = await res.json();
+      if (Array.isArray(data.comments)) {
+        setTaskComments(data.comments);
+      }
+    } catch (err) {
+      console.warn('Không tải được bình luận:', err);
+    }
+  };
+
+  const handleSendDirectorComment = async (e) => {
+    e.preventDefault();
+    if (!selectedTaskDetail || !directorComment.trim()) return;
+
+    setSendingDirectorComment(true);
+    try {
+      const res = await fetch(`http://localhost:5000/api/employee/tasks/${selectedTaskDetail.id}/comments`, {
+        method: 'POST',
+        headers: getAuthHeader(),
+        body: JSON.stringify({ content: directorComment.trim() }),
+      });
+      const data = await res.json();
+      if (res.ok && data.comment) {
+        setTaskComments((prev) => [...prev, data.comment]);
+        setDirectorComment('');
+      }
+    } catch {
+      notifyLocal('TASK_REJECTED', 'Lỗi bình luận', 'Không thể gửi bình luận lúc này.');
+    } finally {
+      setSendingDirectorComment(false);
+    }
   };
 
   const handleReviewCard = async (taskItem, status) => {
@@ -293,10 +342,18 @@ export default function DirectorDashboard() {
         note: isApproved ? 'Xác nhận Đạt & Hoàn thành' : 'Chưa đạt - Yêu cầu sửa'
       });
 
+      notifyLocal(
+        isApproved ? 'TASK_APPROVED' : 'TASK_REJECTED',
+        isApproved ? 'Đã duyệt Đạt & Hoàn thành' : 'Đã gửi yêu cầu chỉnh sửa',
+        isApproved
+          ? `Nghiệm thu thành công nhiệm vụ [${displayTaskId}].`
+          : `Đã trả lại nhiệm vụ [${displayTaskId}] để nhân viên chỉnh sửa.`
+      );
+
       setReviewedTasks(prev => ({ ...prev, [taskKey]: { isApproved, displayId: displayTaskId } }));
       loadDataByTab();
     } catch (err) {
-      alert('❌ Lỗi khi gửi kết quả duyệt.');
+      notifyLocal('TASK_REJECTED', 'Lỗi duyệt bài', 'Không thể gửi kết quả duyệt lúc này.');
     }
   };
 
@@ -329,22 +386,36 @@ export default function DirectorDashboard() {
         </div>
 
         <nav className="sidebar-menu">
-          <button className={`menu-item ${activeTab === 'overview' ? 'active' : ''}`} onClick={() => setActiveTab('overview')}>
+          <button
+            className={`menu-item ${activeTab === 'overview' ? 'active' : ''}`}
+            onClick={() => setActiveTab('overview')}
+          >
             📊 Dashboard & Báo cáo
           </button>
-          <button className={`menu-item ${activeTab === 'projects' ? 'active' : ''}`} onClick={() => setActiveTab('projects')}>
+          <button
+            className={`menu-item ${activeTab === 'projects' ? 'active' : ''}`}
+            onClick={() => setActiveTab('projects')}
+          >
             📈 Tiến độ Công việc
           </button>
-          <button className={`menu-item ${activeTab === 'task-list' ? 'active' : ''}`} onClick={() => setActiveTab('task-list')}>
+          <button
+            className={`menu-item ${activeTab === 'task-list' ? 'active' : ''}`}
+            onClick={() => setActiveTab('task-list')}
+          >
             ≡ Danh sách Công việc
           </button>
-          <button className={`menu-item ${activeTab === 'review-task' ? 'active' : ''}`} onClick={() => setActiveTab('review-task')}>
+          <button
+            className={`menu-item ${activeTab === 'review-task' ? 'active' : ''}`}
+            onClick={() => setActiveTab('review-task')}
+          >
             ☑ Kiểm tra Kết quả <span className="menu-badge">{stats.pendingReview}</span>
           </button>
         </nav>
 
         <div className="sidebar-footer">
-          <button className="btn-logout" onClick={handleLogout}>🚪 Đăng Xuất</button>
+          <button className="btn-logout" onClick={handleLogout}>
+            🚪 Đăng Xuất
+          </button>
         </div>
       </aside>
 
@@ -379,7 +450,7 @@ export default function DirectorDashboard() {
                           <span className="meta-title">Người thực hiện:</span>
                           <div className="meta-value">
                             {prj.manager || 'Chưa phân công'}
-                            <div style={{ fontSize: '11px', color: '#64748b', fontWeight: '500', marginTop: '2px' }}>
+                            <div style={{ fontSize: '11px', color: '#64748b', fontWeight: '500', marginTop: '3px' }}>
                               🏢 {prj.department_name || 'Chưa xếp PB'}
                             </div>
                           </div>
@@ -428,7 +499,7 @@ export default function DirectorDashboard() {
               </div>
 
               <button className="btn-create-modal btn-modal-absolute" onClick={() => setIsModalOpen(true)}>
-                <span>+</span> Tạo & Phân công Công việc
+                + Tạo & Phân công Công việc
               </button>
             </div>
 
@@ -498,7 +569,7 @@ export default function DirectorDashboard() {
                               {renderAvatar(task.assignee_name || task.manager)}
                               <div style={{ display: 'flex', flexDirection: 'column' }}>
                                 <span className="user-name">{task.assignee_name || task.manager || 'Chưa phân công'}</span>
-                                <small style={{ fontSize: '11px', color: '#64748b', fontWeight: '500' }}>
+                                <small style={{ fontSize: '11px', color: '#64748b', fontWeight: '500', marginTop: '2px' }}>
                                   🏢 {task.department_name || 'Chưa xếp PB'}
                                 </small>
                               </div>
@@ -538,8 +609,20 @@ export default function DirectorDashboard() {
                                 </button>
                               )}
                               <button className="btn-action-detail" onClick={() => handleOpenDetailModal(task)}>Chi tiết</button>
-                              <button className="btn-modal-cancel" style={{ padding: '5px 10px', fontSize: '12px' }} onClick={() => handleOpenEditModal(task)}>✏️ Sửa</button>
-                              <button className="btn-reject-custom" style={{ padding: '5px 10px', fontSize: '12px' }} onClick={() => handleDeleteTask(task.id, task.title)}>🗑️ Xóa</button>
+                              <button
+                                className="btn-modal-cancel"
+                                style={{ padding: '5px 10px', fontSize: '12px' }}
+                                onClick={() => handleOpenEditModal(task)}
+                              >
+                                ✏️ Sửa
+                              </button>
+                              <button
+                                className="btn-reject-custom"
+                                style={{ padding: '5px 10px', fontSize: '12px' }}
+                                onClick={() => handleDeleteTask(task.id, task.title)}
+                              >
+                                🗑️ Xóa
+                              </button>
                             </div>
                           </td>
                         </tr>
@@ -581,7 +664,7 @@ export default function DirectorDashboard() {
                   <div className="stat-card-value text-blue">{stats.inProgress}</div>
                   <span className="stat-card-sub text-muted">⏳ {stats.pendingReview} đang chờ duyệt</span>
                 </div>
-                <div className="stat-card-icon icon-lightblue">📊</div>
+                <div className="stat-card-icon icon-lightblue">⚡</div>
               </div>
 
               <div className="stat-card-v2">
@@ -654,6 +737,63 @@ export default function DirectorDashboard() {
               <div className="content-card">
                 <h3 className="text-red card-title-icon">⚠️ Cảnh báo Hạn chót</h3>
                 <p className="card-description">Các công việc chưa hoàn thành đã vượt quá Deadline quy định:</p>
+
+                {Array.isArray(stats.overdueTasks) && stats.overdueTasks.length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
+                    {stats.overdueTasks.slice(0, 4).map((item, idx) => (
+                      <div
+                        key={item.id || idx}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          padding: '10px 12px',
+                          backgroundColor: '#fef2f2',
+                          border: '1px solid #fecaca',
+                          borderRadius: '8px',
+                          textAlign: 'left',
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontWeight: '700', fontSize: '13.5px', color: '#991b1b' }}>
+                            [{item.task_code || `TSK-${item.id}`}] {item.title}
+                          </div>
+                          <div style={{ fontSize: '12px', color: '#7f1d1d', marginTop: '3px' }}>
+                            👤 {item.assignee_name || 'Chưa phân công'} • Hạn: {item.due_date_str}
+                          </div>
+                        </div>
+                        <span
+                          style={{
+                            backgroundColor: '#dc2626',
+                            color: '#fff',
+                            fontSize: '11px',
+                            fontWeight: '700',
+                            padding: '4px 9px',
+                            borderRadius: '999px',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          Trễ {item.overdue_days || 1} ngày
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      padding: '14px',
+                      backgroundColor: '#f0fdf4',
+                      color: '#166534',
+                      borderRadius: '8px',
+                      fontSize: '13px',
+                      marginBottom: '16px',
+                      border: '1px solid #bbf7d0',
+                    }}
+                  >
+                    🎉 Tuyệt vời! Hiện tại không có công việc nào bị quá hạn.
+                  </div>
+                )}
+
                 <button className="btn-link-all" onClick={() => setActiveTab('task-list')}>
                   Xem tất cả trong Danh sách công việc →
                 </button>
@@ -681,11 +821,10 @@ export default function DirectorDashboard() {
                     if (reviewState) {
                       return (
                         <div key={taskKey} className="reviewed-success-card">
-                          <span className="success-check-icon">✔</span>
                           <span>
                             {reviewState.isApproved 
-                              ? `Công việc ${reviewState.displayId} đã được duyệt Đạt và Hoàn thành.`
-                              : `Công việc ${reviewState.displayId} đã được trả về trạng thái Yêu cầu sửa.`}
+                              ? `✅ Công việc ${reviewState.displayId} đã được duyệt Đạt và Hoàn thành.`
+                              : `⚠️ Công việc ${reviewState.displayId} đã được trả về trạng thái Yêu cầu sửa.`}
                           </span>
                         </div>
                       );
@@ -709,18 +848,16 @@ export default function DirectorDashboard() {
                         <h3 className="card-main-title">{task.title}</h3>
 
                         <div className="proof-container">
-                          <div className="proof-title">
-                            <span className="proof-icon">📎</span>
-                            <span>Nội dung & Bằng chứng kết quả đã gửi:</span>
+                          <div className="proof-title" style={{ marginBottom: '6px' }}>
+                            <span>📎 Nội dung & Bằng chứng kết quả đã gửi:</span>
                           </div>
 
                           <p className="proof-quote">"{task.submission_content}"</p>
 
                           {task.proof_link && (
                             <div className="proof-badge">
-                              <span className="link-icon">🔗</span>
                               <a href={task.proof_link} target="_blank" rel="noreferrer" className="proof-url">
-                                {task.proof_label || task.proof_link}
+                                🔗 {task.proof_label || task.proof_link}
                               </a>
                             </div>
                           )}
@@ -728,8 +865,7 @@ export default function DirectorDashboard() {
 
                         <div className="card-bottom-row">
                           <div className="reviewer-text">
-                            <span className="shield-icon">🛡️</span>
-                            <span>Quyền duyệt: <strong>Giám đốc</strong></span>
+                            <span>🛡️ Quyền duyệt: <strong>Giám đốc</strong></span>
                           </div>
 
                           <div className="action-button-group">
@@ -738,7 +874,7 @@ export default function DirectorDashboard() {
                               className="btn-reject-custom"
                               onClick={() => handleReviewCard(task, 'REJECTED')}
                             >
-                              <span>✕</span> Chưa đạt - Yêu cầu sửa
+                              ✕ Chưa đạt - Yêu cầu sửa
                             </button>
 
                             <button
@@ -746,7 +882,7 @@ export default function DirectorDashboard() {
                               className="btn-approve-custom"
                               onClick={() => handleReviewCard(task, 'COMPLETED')}
                             >
-                              <span>✓</span> Xác nhận Đạt & Hoàn thành
+                              ✓ Xác nhận Đạt & Hoàn thành
                             </button>
                           </div>
                         </div>
@@ -762,7 +898,6 @@ export default function DirectorDashboard() {
             </div>
           </div>
         )}
-
       </main>
 
       {/* MODAL TẠO & PHÂN CÔNG */}
@@ -771,7 +906,7 @@ export default function DirectorDashboard() {
           <div className="modal-card">
             <div className="modal-header">
               <div className="modal-header-title">
-                <span className="modal-icon-plus">➕</span>
+                <span className="modal-icon-plus">+</span>
                 <h2>Tạo & Phân công Công việc</h2>
               </div>
               <button className="modal-close-btn" onClick={() => setIsModalOpen(false)}>✕</button>
@@ -919,7 +1054,7 @@ export default function DirectorDashboard() {
         </div>
       )}
 
-      {/* MODAL CHI TIẾT */}
+      {/* MODAL CHI TIẾT + TRAO ĐỔI & BÌNH LUẬN */}
       {isDetailModalOpen && selectedTaskDetail && (
         <div className="modal-backdrop">
           <div className="modal-card" style={{ width: '620px' }}>
@@ -961,7 +1096,7 @@ export default function DirectorDashboard() {
                   <div style={{ fontWeight: '700', color: '#0f172a', fontSize: '13.5px' }}>
                     👤 {selectedTaskDetail.assignee_name || selectedTaskDetail.manager || 'Chưa phân công'}
                   </div>
-                  <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
+                  <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
                     🏢 {selectedTaskDetail.department_name || 'Chưa xếp phòng ban'}
                   </div>
                 </div>
@@ -982,15 +1117,13 @@ export default function DirectorDashboard() {
               </div>
 
               <div className="detail-submission-wrapper">
-                <h4 className="detail-submission-title">
-                  <span>📎</span> KẾT QUẢ & BẰNG CHỨNG NỘP BÀI
-                </h4>
+                <h4 className="detail-submission-title">📎 KẾT QUẢ & BẰNG CHỨNG NỘP BÀI</h4>
 
                 {selectedTaskDetail.submission_content || selectedTaskDetail.proof_link ? (
                   <div className="proof-container" style={{ margin: 0, padding: '14px' }}>
                     {selectedTaskDetail.submitted_at && (
                       <div style={{ fontSize: '11px', color: '#64748b', marginBottom: '6px' }}>
-                        🕒 Thời điểm gửi: <strong>{selectedTaskDetail.submitted_at}</strong>
+                        ⏳ Thời điểm gửi: <strong>{selectedTaskDetail.submitted_at}</strong>
                       </div>
                     )}
 
@@ -1003,9 +1136,8 @@ export default function DirectorDashboard() {
 
                     {selectedTaskDetail.proof_link && (
                       <div className="proof-badge">
-                        <span className="link-icon">🔗</span>
                         <a href={selectedTaskDetail.proof_link} target="_blank" rel="noreferrer" className="proof-url">
-                          {selectedTaskDetail.proof_label || selectedTaskDetail.proof_link}
+                          🔗 {selectedTaskDetail.proof_label || selectedTaskDetail.proof_link}
                         </a>
                       </div>
                     )}
@@ -1015,6 +1147,50 @@ export default function DirectorDashboard() {
                     ⏳ Nhân viên đang trong quá trình thực hiện và chưa nộp báo cáo kết quả.
                   </div>
                 )}
+              </div>
+
+              {/* KHUNG TRAO ĐỔI & BÌNH LUẬN */}
+              <div className="detail-submission-wrapper">
+                <h4 className="detail-submission-title">
+                  💬 Trao đổi & Bình luận ({taskComments.length})
+                </h4>
+
+                <div className="comments-box" style={{ marginBottom: '10px' }}>
+                  {taskComments.length > 0 ? (
+                    taskComments.map((cmt) => (
+                      <div key={cmt.id} className="comment-item">
+                        <div className="comment-head" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <strong style={{ color: '#0f172a' }}>{cmt.user_name || `User #${cmt.user_id}`}</strong>
+                          <span>{cmt.created_at ? new Date(cmt.created_at).toLocaleString('vi-VN') : ''}</span>
+                        </div>
+                        <p style={{ margin: '3px 0 0', color: '#334155', fontSize: '13px' }}>{cmt.content}</p>
+                      </div>
+                    ))
+                  ) : (
+                    <div style={{ textAlign: 'center', color: '#94a3b8', fontSize: '12.5px', padding: '8px 0' }}>
+                      Chưa có bình luận nào cho công việc này.
+                    </div>
+                  )}
+                </div>
+
+                <form onSubmit={handleSendDirectorComment} style={{ display: 'flex', gap: '8px' }}>
+                  <input
+                    type="text"
+                    className="modal-text-input"
+                    placeholder="Nhập phản hồi hoặc chỉ đạo cho nhân viên..."
+                    value={directorComment}
+                    onChange={(e) => setDirectorComment(e.target.value)}
+                    style={{ flex: 1, padding: '8px 12px' }}
+                  />
+                  <button
+                    type="submit"
+                    className="btn-modal-submit"
+                    disabled={sendingDirectorComment || !directorComment.trim()}
+                    style={{ padding: '8px 16px' }}
+                  >
+                    {sendingDirectorComment ? 'Đang gửi...' : 'Gửi'}
+                  </button>
+                </form>
               </div>
 
               {computeRealStatus(selectedTaskDetail) === 'CHO_KIEM_TRA' && (

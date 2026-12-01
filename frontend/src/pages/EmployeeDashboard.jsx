@@ -23,6 +23,10 @@ const EmployeeDashboard = () => {
   const [submitting, setSubmitting] = useState(false);
   const [toastMessage, setToastMessage] = useState({ type: '', text: '' });
 
+  const [comments, setComments] = useState([]);
+  const [newComment, setNewComment] = useState('');
+  const [sendingComment, setSendingComment] = useState(false);
+
   const user = useMemo(() => {
     try {
       return JSON.parse(localStorage.getItem('user')) || { full_name: 'Nhân viên', role: 'nhan_vien' };
@@ -41,7 +45,6 @@ const EmployeeDashboard = () => {
     setTimeout(() => setToastMessage({ type: '', text: '' }), 3500);
   };
 
-  // Gọi API lấy danh sách công việc được giao riêng cho Nhân viên (/api/employee/tasks)
   const fetchMyTasks = async () => {
     setLoading(true);
     setError('');
@@ -113,25 +116,58 @@ const EmployeeDashboard = () => {
     });
   }, [tasks, statusFilter, searchQuery]);
 
-  // Mở modal chi tiết công việc (/api/employee/tasks/:id)
   const handleOpenTaskModal = async (task) => {
     setSelectedTask(task);
     setProgressValue(task.progress || 0);
     setSubmissionContent('');
     setProofLink('');
     setProofLabel('');
+    setComments([]);
+    setNewComment('');
 
     try {
       const res = await axios.get(`${API_BASE_URL}/employee/tasks/${task.id}`, { headers: authHeaders });
       const detail = res.data.task || res.data;
       setSelectedTask(detail);
       setProgressValue(detail.progress || 0);
+      if (Array.isArray(detail.comments)) {
+        setComments(detail.comments);
+      } else {
+        const cmtRes = await axios.get(`${API_BASE_URL}/employee/tasks/${task.id}/comments`, { headers: authHeaders });
+        setComments(cmtRes.data.comments || []);
+      }
     } catch {
-      // Giữ dữ liệu danh sách nếu API chi tiết chưa trả thêm trường
+      try {
+        const cmtRes = await axios.get(`${API_BASE_URL}/employee/tasks/${task.id}/comments`, { headers: authHeaders });
+        setComments(cmtRes.data.comments || []);
+      } catch {
+        // Bỏ qua nếu chưa có
+      }
     }
   };
 
-  // Cập nhật tiến độ % (/api/employee/tasks/:id/progress)
+  const handleSendComment = async (e) => {
+    e.preventDefault();
+    if (!selectedTask || !newComment.trim()) return;
+
+    setSendingComment(true);
+    try {
+      const res = await axios.post(
+        `${API_BASE_URL}/employee/tasks/${selectedTask.id}/comments`,
+        { content: newComment.trim() },
+        { headers: authHeaders }
+      );
+      if (res.data?.comment) {
+        setComments((prev) => [...prev, res.data.comment]);
+      }
+      setNewComment('');
+    } catch (err) {
+      showToast('error', err.response?.data?.message || 'Không thể gửi bình luận.');
+    } finally {
+      setSendingComment(false);
+    }
+  };
+
   const handleUpdateProgress = async () => {
     if (!selectedTask) return;
     setSubmitting(true);
@@ -151,7 +187,6 @@ const EmployeeDashboard = () => {
     }
   };
 
-  // Gửi kết quả nghiệm thu (/api/employee/tasks/:id/submit)
   const handleSubmitResult = async (e) => {
     e.preventDefault();
     if (!selectedTask) return;
@@ -190,6 +225,17 @@ const EmployeeDashboard = () => {
   const formatDate = (dateStr) => {
     if (!dateStr) return 'Chưa có hạn';
     return new Date(dateStr).toLocaleDateString('vi-VN');
+  };
+
+  const formatDateTime = (dateStr) => {
+    if (!dateStr) return '';
+    return new Date(dateStr).toLocaleString('vi-VN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    });
   };
 
   const renderStatusBadge = (task) => {
@@ -304,7 +350,12 @@ const EmployeeDashboard = () => {
               <section className="emp-card">
                 <div className="card-header">
                   <h3>Tỷ lệ hoàn thành nhiệm vụ</h3>
-                  <button type="button" className="realtime-tag" style={{ background: 'none', border: 'none', cursor: 'pointer' }} onClick={fetchMyTasks}>
+                  <button
+                    type="button"
+                    className="realtime-tag"
+                    style={{ background: 'none', border: 'none', cursor: 'pointer' }}
+                    onClick={fetchMyTasks}
+                  >
                     ↻ Làm mới dữ liệu
                   </button>
                 </div>
@@ -506,7 +557,7 @@ const EmployeeDashboard = () => {
         )}
       </main>
 
-      {/* MODAL CHI TIẾT CÔNG VIỆC, CẬP NHẬT TIẾN ĐỘ & GỬI KẾT QUẢ */}
+      {/* MODAL CHI TIẾT CÔNG VIỆC, CẬP NHẬT TIẾN ĐỘ, GỬI KẾT QUẢ & BÌNH LUẬN */}
       {selectedTask && (
         <div className="emp-modal-backdrop" onClick={() => setSelectedTask(null)}>
           <div className="emp-modal" onClick={(e) => e.stopPropagation()}>
@@ -634,6 +685,52 @@ const EmployeeDashboard = () => {
                   </div>
                 </div>
               )}
+
+              {/* KHUNG BÌNH LUẬN / TRAO ĐỔI */}
+              <div className="modal-section" style={{ borderTop: '1px solid #e2e8f0', paddingTop: '14px' }}>
+                <label className="section-label">💬 Trao đổi & Bình luận công việc ({comments.length}):</label>
+                <div className="comments-box" style={{ marginBottom: '10px' }}>
+                  {comments.length > 0 ? (
+                    comments.map((cmt) => (
+                      <div key={cmt.id} className="comment-item">
+                        <div className="comment-head" style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <strong style={{ color: '#0f172a' }}>{cmt.user_name || `User #${cmt.user_id}`}</strong>
+                          <span>{formatDateTime(cmt.created_at)}</span>
+                        </div>
+                        <p style={{ margin: '3px 0 0', color: '#334155', fontSize: '13px' }}>{cmt.content}</p>
+                      </div>
+                    ))
+                  ) : (
+                    <div style={{ textAlign: 'center', color: '#94a3b8', fontSize: '12.5px', padding: '10px 0' }}>
+                      Chưa có bình luận nào cho công việc này.
+                    </div>
+                  )}
+                </div>
+
+                <form onSubmit={handleSendComment} style={{ display: 'flex', gap: '8px' }}>
+                  <input
+                    type="text"
+                    placeholder="Nhập nội dung trao đổi với Giám đốc..."
+                    value={newComment}
+                    onChange={(e) => setNewComment(e.target.value)}
+                    style={{
+                      flex: 1,
+                      padding: '8px 12px',
+                      border: '1px solid #cbd5e1',
+                      borderRadius: '6px',
+                      fontSize: '13px',
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    className="btn-primary-sm"
+                    disabled={sendingComment || !newComment.trim()}
+                    style={{ padding: '8px 16px' }}
+                  >
+                    {sendingComment ? 'Đang gửi...' : 'Gửi'}
+                  </button>
+                </form>
+              </div>
             </div>
           </div>
         </div>

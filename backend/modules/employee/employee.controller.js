@@ -1,7 +1,23 @@
 import db from '../../config/db.js';
 
-// Hàm phụ trợ: Lấy đúng ID của user từ JWT token (hỗ trợ cả req.user.id lẫn req.user.userId)
-const getCurrentUserId = (req) => req.user?.id || req.user?.userId || req.user?.user_id;
+// Hàm phụ trợ: Lấy đúng ID của user từ JWT token (hỗ trợ mọi cấu trúc payload)
+const getCurrentUserId = async (req) => {
+  const directId = req.user?.id || req.user?.userId || req.user?.user_id || req.user?.sub;
+  if (directId && !isNaN(Number(directId))) {
+    return Number(directId);
+  }
+
+  // Dự phòng: tra ID từ email hoặc username trong token
+  const identifier = req.user?.email || req.user?.username;
+  if (identifier) {
+    const [rows] = await db.query(
+      `SELECT id FROM users WHERE email = ? OR username = ? LIMIT 1`,
+      [identifier, identifier]
+    );
+    if (rows.length > 0) return rows[0].id;
+  }
+  return null;
+};
 
 // Hàm phụ trợ: Tự động xác định tên cột người được giao & người tạo trong bảng tasks
 const getTaskColumnNames = async () => {
@@ -22,7 +38,7 @@ const getTaskColumnNames = async () => {
 // 1. Lấy danh sách công việc được giao cho Nhân viên đang đăng nhập
 export const getMyTasks = async (req, res) => {
   try {
-    const userId = getCurrentUserId(req);
+    const userId = await getCurrentUserId(req);
     if (!userId) {
       return res.status(401).json({ message: 'Không xác định được thông tin người dùng từ token.' });
     }
@@ -48,10 +64,10 @@ export const getMyTasks = async (req, res) => {
   }
 };
 
-// 2. Lấy chi tiết 1 công việc + lịch sử nộp bài (nếu có bảng)
+// 2. Lấy chi tiết 1 công việc + lịch sử nộp bài + bình luận (task_comments)
 export const getTaskDetail = async (req, res) => {
   try {
-    const userId = getCurrentUserId(req);
+    const userId = await getCurrentUserId(req);
     const taskId = req.params.id;
     const { assigneeCol, creatorCol } = await getTaskColumnNames();
 
@@ -81,10 +97,27 @@ export const getTaskDetail = async (req, res) => {
       submissions = [];
     }
 
+    let comments = [];
+    try {
+      const [cmtRows] = await db.query(
+        `SELECT c.id, c.task_id, c.user_id, c.content, c.created_at,
+                u.full_name AS user_name, u.role AS user_role
+         FROM task_comments c
+         LEFT JOIN users u ON c.user_id = u.id
+         WHERE c.task_id = ?
+         ORDER BY c.created_at ASC, c.id ASC`,
+        [taskId]
+      );
+      comments = cmtRows;
+    } catch {
+      comments = [];
+    }
+
     return res.status(200).json({
       task: {
         ...rows[0],
         submissions,
+        comments,
       },
     });
   } catch (error) {
@@ -96,7 +129,7 @@ export const getTaskDetail = async (req, res) => {
 // 3. Cập nhật tiến độ % công việc
 export const updateTaskProgress = async (req, res) => {
   try {
-    const userId = getCurrentUserId(req);
+    const userId = await getCurrentUserId(req);
     const taskId = req.params.id;
     const { progress } = req.body;
 
@@ -134,10 +167,10 @@ export const updateTaskProgress = async (req, res) => {
   }
 };
 
-// 4. Gửi kết quả công việc để Giám đốc kiểm tra
+// 4. Gửi kết quả công việc để Giám đốc kiểm tra + REAL-TIME + LƯU NOTIFICATIONS
 export const submitTaskResult = async (req, res) => {
   try {
-    const userId = getCurrentUserId(req);
+    const userId = await getCurrentUserId(req);
     const taskId = req.params.id;
     const { submission_content, proof_link, proof_label } = req.body;
 
@@ -147,7 +180,7 @@ export const submitTaskResult = async (req, res) => {
 
     const { colNames, assigneeCol } = await getTaskColumnNames();
     const [rows] = await db.query(
-      `SELECT id, status FROM tasks WHERE id = ? AND ${assigneeCol} = ?`,
+      `SELECT id, task_code, title, status FROM tasks WHERE id = ? AND ${assigneeCol} = ?`,
       [taskId, userId]
     );
 
@@ -155,15 +188,14 @@ export const submitTaskResult = async (req, res) => {
       return res.status(403).json({ message: 'Bạn không phải người được giao công việc này.' });
     }
 
-    const currentStatus = rows[0].status;
-    if (currentStatus === 'COMPLETED') {
+    const taskInfo = rows[0];
+    if (taskInfo.status === 'COMPLETED') {
       return res.status(409).json({ message: 'Công việc đã hoàn thành, không cần nộp lại.' });
     }
-    if (currentStatus === 'CHO_KIEM_TRA') {
+    if (taskInfo.status === 'CHO_KIEM_TRA') {
       return res.status(409).json({ message: 'Kết quả đã được gửi và đang chờ Giám đốc kiểm tra.' });
     }
 
-    // Lưu vào bảng task_submissions nếu tồn tại
     try {
       await db.query(
         `INSERT INTO task_submissions (task_id, submitted_by, submission_content, proof_link, proof_label)
@@ -174,7 +206,6 @@ export const submitTaskResult = async (req, res) => {
       console.warn('Lưu ý bảng task_submissions:', subErr.message);
     }
 
-    // Đồng thời lưu trực tiếp vào các cột minh chứng trên bảng tasks (nếu dự án thiết kế lưu trên tasks)
     const extraUpdates = [];
     const extraParams = [];
     if (colNames.includes('submission_content')) {
@@ -197,11 +228,96 @@ export const submitTaskResult = async (req, res) => {
       [...extraParams, taskId]
     );
 
+    const submitterName = req.user?.full_name || req.user?.username || 'Nhân viên';
+    const notifTitle = 'Có bài nộp mới chờ kiểm tra';
+    const notifMessage = `${submitterName} vừa nộp kết quả công việc [${taskInfo.task_code || '#' + taskId}]: ${taskInfo.title}`;
+
+    try {
+      const [directors] = await db.query(`SELECT id FROM users WHERE LOWER(role) IN ('director', 'admin', 'giam_doc')`);
+      for (const dir of directors) {
+        await db.query(
+          `INSERT INTO notifications (user_id, task_id, type, title, message) VALUES (?, ?, 'TASK_SUBMITTED', ?, ?)`,
+          [dir.id, taskId, notifTitle, notifMessage]
+        );
+      }
+    } catch (notifErr) {
+      console.warn('Lưu ý bảng notifications:', notifErr.message);
+    }
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to('role_GiamDoc').emit('notification', {
+        type: 'TASK_SUBMITTED',
+        title: notifTitle,
+        message: notifMessage,
+        taskId: Number(taskId),
+        createdAt: new Date()
+      });
+    }
+
     return res.status(200).json({
       message: 'Gửi kết quả thành công. Công việc đã chuyển sang trạng thái Chờ kiểm tra.',
     });
   } catch (error) {
     console.error('Lỗi submitTaskResult:', error);
     return res.status(500).json({ message: 'Lỗi máy chủ khi gửi kết quả công việc.' });
+  }
+};
+
+// 5. Lấy danh sách bình luận của công việc
+export const getTaskComments = async (req, res) => {
+  try {
+    const taskId = req.params.id;
+    const [comments] = await db.query(
+      `SELECT c.id, c.task_id, c.user_id, c.content, c.created_at,
+              u.full_name AS user_name, u.role AS user_role
+       FROM task_comments c
+       LEFT JOIN users u ON c.user_id = u.id
+       WHERE c.task_id = ?
+       ORDER BY c.created_at ASC, c.id ASC`,
+      [taskId]
+    );
+    return res.status(200).json({ comments });
+  } catch (error) {
+    console.error('Lỗi getTaskComments:', error);
+    return res.status(500).json({ message: 'Lỗi khi tải bình luận: ' + error.message });
+  }
+};
+
+// 6. Thêm bình luận mới vào bảng task_comments
+export const addTaskComment = async (req, res) => {
+  try {
+    const userId = await getCurrentUserId(req);
+    const taskId = Number(req.params.id);
+    const { content } = req.body;
+
+    if (!userId) {
+      return res.status(401).json({ message: 'Không xác định được tài khoản đang đăng nhập.' });
+    }
+    if (!content || !content.trim()) {
+      return res.status(422).json({ message: 'Vui lòng nhập nội dung bình luận.' });
+    }
+
+    const [insertResult] = await db.query(
+      `INSERT INTO task_comments (task_id, user_id, content) VALUES (?, ?, ?)`,
+      [taskId, userId, content.trim()]
+    );
+
+    const [rows] = await db.query(
+      `SELECT c.id, c.task_id, c.user_id, c.content, c.created_at,
+              u.full_name AS user_name, u.role AS user_role
+       FROM task_comments c
+       LEFT JOIN users u ON c.user_id = u.id
+       WHERE c.id = ?`,
+      [insertResult.insertId]
+    );
+
+    return res.status(201).json({
+      message: 'Đã gửi bình luận.',
+      comment: rows[0],
+    });
+  } catch (error) {
+    console.error('Lỗi addTaskComment:', error);
+    return res.status(500).json({ message: 'Lỗi máy chủ khi gửi bình luận: ' + error.message });
   }
 };

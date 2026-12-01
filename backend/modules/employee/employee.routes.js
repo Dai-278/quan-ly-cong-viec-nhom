@@ -4,6 +4,8 @@ import {
   getTaskDetail,
   updateTaskProgress,
   submitTaskResult,
+  getTaskComments,
+  addTaskComment,
 } from './employee.controller.js';
 import * as authMiddleware from '../../middlewares/auth.middleware.js';
 
@@ -31,6 +33,11 @@ const requireEmployeeRole = (req, res, next) => {
   next();
 };
 
+// 1. Route bình luận dùng chung cho cả Giám đốc và Nhân viên (chỉ cần đăng nhập hợp lệ)
+router.get('/tasks/:id/comments', authenticate, getTaskComments);
+router.post('/tasks/:id/comments', authenticate, addTaskComment);
+
+// 2. Các route nghiệp vụ riêng của Nhân viên
 router.use(authenticate, requireEmployeeRole);
 
 router.get('/tasks', getMyTasks);

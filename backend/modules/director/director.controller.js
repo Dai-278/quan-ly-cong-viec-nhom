@@ -19,7 +19,7 @@ export const getEmployees = async (req, res) => {
   }
 };
 
-// 1. Lấy danh sách tiến độ công việc (LOGIC MỚI: Không đè QUA_HAN nếu đang CHO_KIEM_TRA)
+// 1. Lấy danh sách tiến độ công việc
 export const getProjects = async (req, res) => {
   try {
     const [rows] = await db.query(`
@@ -54,7 +54,7 @@ export const getProjects = async (req, res) => {
   }
 };
 
-// 1b. Lấy danh sách toàn bộ công việc kèm Người thực hiện & Bài nộp (LOGIC MỚI: Bảo toàn CHO_KIEM_TRA)
+// 1b. Lấy danh sách toàn bộ công việc kèm Người thực hiện & Bài nộp
 export const getTasks = async (req, res) => {
   try {
     const [rows] = await db.query(`
@@ -116,6 +116,18 @@ export const createProject = async (req, res) => {
       [task_code, title, description || '', Number(assigned_to), created_by, due_date]
     );
 
+    // Bắn thông báo Real-time tới nhân viên
+    const io = req.app.get('io');
+    if (io && assigned_to) {
+      io.to(`user_${assigned_to}`).emit('notification', {
+        type: 'NEW_TASK',
+        title: 'Dự án / Công việc mới',
+        message: `Giám đốc vừa giao cho bạn nhiệm vụ [${task_code}]: ${title}`,
+        taskId: result.insertId,
+        createdAt: new Date()
+      });
+    }
+
     return res.status(201).json({
       success: true,
       message: 'Tạo công việc thành công',
@@ -127,7 +139,7 @@ export const createProject = async (req, res) => {
   }
 };
 
-// 3. Tạo và Phân công Công việc (Modal Popup)
+// 3. Tạo và Phân công Công việc (Modal Popup) + REAL-TIME
 export const createTask = async (req, res) => {
   try {
     const { title, description, assigned_to, due_date } = req.body;
@@ -139,6 +151,18 @@ export const createTask = async (req, res) => {
        VALUES (?, ?, ?, ?, ?, ?, 'IN_PROGRESS', 0)`,
       [task_code, title, description || '', Number(assigned_to), created_by, due_date]
     );
+
+    // Bắn thông báo Real-time tới đúng nhân viên được giao
+    const io = req.app.get('io');
+    if (io && assigned_to) {
+      io.to(`user_${assigned_to}`).emit('notification', {
+        type: 'NEW_TASK',
+        title: 'Công việc mới được giao',
+        message: `Giám đốc vừa giao cho bạn nhiệm vụ [${task_code}]: ${title}`,
+        taskId: result.insertId,
+        createdAt: new Date()
+      });
+    }
 
     return res.status(201).json({
       success: true,
@@ -213,7 +237,7 @@ export const deleteTask = async (req, res) => {
   }
 };
 
-// 4. Kiểm tra & Duyệt kết quả công việc
+// 4. Kiểm tra & Duyệt kết quả công việc + REAL-TIME
 export const reviewTaskResult = async (req, res) => {
   try {
     const taskId = req.params.id || req.body.task_id;
@@ -237,17 +261,31 @@ export const reviewTaskResult = async (req, res) => {
     );
 
     const [taskRows] = await db.query(
-      `SELECT id FROM tasks WHERE id = ? OR task_code = ? LIMIT 1`,
+      `SELECT id, task_code, title, assigned_to FROM tasks WHERE id = ? OR task_code = ? LIMIT 1`,
       [taskId, taskId]
     );
 
     if (taskRows.length > 0) {
-      const realTaskId = taskRows[0].id;
+      const taskInfo = taskRows[0];
       await db.query(
         `INSERT INTO task_reviews (task_id, reviewer_id, status, note) 
          VALUES (?, ?, ?, ?)`,
-        [realTaskId, reviewer_id, reviewStatus, note || (isApproved ? 'Xác nhận Đạt' : 'Chưa đạt - Yêu cầu sửa')]
+        [taskInfo.id, reviewer_id, reviewStatus, note || (isApproved ? 'Xác nhận Đạt' : 'Chưa đạt - Yêu cầu sửa')]
       );
+
+      // Bắn thông báo Real-time tới nhân viên thực hiện task
+      const io = req.app.get('io');
+      if (io && taskInfo.assigned_to) {
+        io.to(`user_${taskInfo.assigned_to}`).emit('notification', {
+          type: isApproved ? 'TASK_APPROVED' : 'TASK_REJECTED',
+          title: isApproved ? 'Công việc đã được duyệt!' : 'Yêu cầu chỉnh sửa lại công việc',
+          message: isApproved
+            ? `Nhiệm vụ [${taskInfo.task_code}] "${taskInfo.title}" đã được Giám đốc nghiệm thu Đạt.`
+            : `Nhiệm vụ [${taskInfo.task_code}] cần chỉnh sửa lại. Ghi chú: ${note || 'Chưa đạt yêu cầu'}`,
+          taskId: taskInfo.id,
+          createdAt: new Date()
+        });
+      }
     }
 
     return res.status(200).json({
@@ -260,7 +298,7 @@ export const reviewTaskResult = async (req, res) => {
   }
 };
 
-// 5. Thống kê Dashboard & Báo cáo Realtime (LOGIC MỚI: Tách biệt Quá hạn và Chờ kiểm tra)
+// 5. Thống kê Dashboard & Báo cáo Realtime
 export const getDashboard = async (req, res) => {
   try {
     const [counts] = await db.query(`
@@ -268,9 +306,24 @@ export const getDashboard = async (req, res) => {
         COUNT(*) AS totalTasks,
         SUM(CASE WHEN status = 'IN_PROGRESS' AND (due_date >= CURDATE() OR due_date IS NULL) THEN 1 ELSE 0 END) AS inProgress,
         SUM(CASE WHEN status IN ('CHO_KIEM_TRA', 'CHO_DUYET') THEN 1 ELSE 0 END) AS pendingReview,
-        SUM(CASE WHEN status IN ('COMPLETED', 'HOAN_THANH') THEN 1 ELSE 0 END) AS completed,
-        SUM(CASE WHEN (status NOT IN ('COMPLETED', 'HOAN_THANH', 'CHO_KIEM_TRA', 'CHO_DUYET')) AND due_date < CURDATE() THEN 1 ELSE 0 END) AS overdue
+        SUM(CASE WHEN status IN ('COMPLETED', 'HOAN_THANH') THEN 1 ELSE 0 END) AS completed
       FROM tasks
+    `);
+
+    // Lấy danh sách chi tiết các công việc quá hạn
+    const [overdueTasks] = await db.query(`
+      SELECT 
+        t.id,
+        t.task_code,
+        t.title,
+        DATE_FORMAT(t.due_date, '%d/%m/%Y') AS due_date_str,
+        DATEDIFF(CURDATE(), t.due_date) AS overdue_days,
+        u.full_name AS assignee_name
+      FROM tasks t
+      LEFT JOIN users u ON t.assigned_to = u.id
+      WHERE t.status NOT IN ('COMPLETED', 'HOAN_THANH', 'CHO_KIEM_TRA', 'CHO_DUYET')
+        AND t.due_date < CURDATE()
+      ORDER BY t.due_date ASC
     `);
 
     const [pendingReviewTasks] = await db.query(`
@@ -305,7 +358,7 @@ export const getDashboard = async (req, res) => {
         inProgress: Number(counts[0].inProgress) || 0,
         pendingReview: Number(counts[0].pendingReview) || 0,
         completed: Number(counts[0].completed) || 0,
-        overdueTasks: new Array(Number(counts[0].overdue) || 0),
+        overdueTasks,
         pendingReviewTasks
       }
     });
