@@ -2,7 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 
-const API_BASE_URL = 'http://localhost:5000/api';
+const rawApiUrl = import.meta.env.VITE_API_URL || 'http://localhost:5000';
+const API_BASE_URL = `${rawApiUrl.replace(/\/+$/, '')}/api`;
 
 const getStatusLabel = (status) => {
   switch (String(status || '').toUpperCase()) {
