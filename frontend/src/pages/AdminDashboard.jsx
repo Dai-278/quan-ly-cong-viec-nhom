@@ -48,6 +48,15 @@ export default function AdminDashboard() {
     };
   };
 
+  const isEmployeeRole = (role) => {
+    const normalized = (role || '').toString().trim().toLowerCase();
+    return normalized === 'nhanvien' || normalized === 'nhan_vien' || normalized === 'employee';
+  };
+
+  const isUserLocked = (status) => {
+    return status === 0 || status === '0' || status === 'LOCKED' || status === 'INACTIVE';
+  };
+
   const fetchData = async () => {
     setLoading(true);
     setError('');
@@ -71,7 +80,7 @@ export default function AdminDashboard() {
       setUsers(userList);
       setDepartments(deptList);
 
-      const activeCount = userList.filter(u => u.status === 1 || u.status === '1' || u.status === 'ACTIVE').length;
+      const activeCount = userList.filter(u => !isUserLocked(u.status)).length;
       const lockedCount = userList.length - activeCount;
 
       setStats({
@@ -103,7 +112,7 @@ export default function AdminDashboard() {
         headers: getAuthHeader()
       });
       const result = await res.json();
-      
+
       const list = Array.isArray(result) ? result : (result.data || []);
       setDeptEmployeesList(list);
     } catch (err) {
@@ -146,13 +155,12 @@ export default function AdminDashboard() {
     e.preventDefault();
     const isEdit = !!editingUser;
 
-    // Kiểm tra độ dài mật khẩu nếu người dùng có nhập mật khẩu
     if (userForm.password && userForm.password.trim().length > 0 && userForm.password.trim().length < 6) {
       alert('Mật khẩu phải có ít nhất 6 ký tự.');
       return;
     }
 
-    const url = isEdit 
+    const url = isEdit
       ? `http://localhost:5000/api/admin/users/${editingUser.id}`
       : 'http://localhost:5000/api/admin/users';
     const method = isEdit ? 'PUT' : 'POST';
@@ -161,7 +169,7 @@ export default function AdminDashboard() {
       const payload = {
         ...userForm,
         password: userForm.password ? userForm.password.trim() : '',
-        department_id: userForm.role === 'NhanVien' ? (userForm.department_id || null) : null
+        department_id: isEmployeeRole(userForm.role) ? (userForm.department_id || null) : null
       };
 
       const res = await fetch(url, {
@@ -204,7 +212,7 @@ export default function AdminDashboard() {
   const handleSaveDept = async (e) => {
     e.preventDefault();
     const isEdit = !!editingDept;
-    const url = isEdit 
+    const url = isEdit
       ? `http://localhost:5000/api/admin/departments/${editingDept.id}`
       : 'http://localhost:5000/api/admin/departments';
     const method = isEdit ? 'PUT' : 'POST';
@@ -252,22 +260,31 @@ export default function AdminDashboard() {
     }
   };
 
-  const handleToggleLockUser = async (userId, currentStatus) => {
-    const isCurrentlyLocked = currentStatus === 0 || currentStatus === '0' || currentStatus === 'LOCKED';
+  // Mục 2.7.1: Có xác nhận trước khi khóa / mở khóa tài khoản
+  const handleToggleLockUser = async (userObj) => {
+    const isCurrentlyLocked = isUserLocked(userObj.status);
+    const actionText = isCurrentlyLocked ? 'mở khóa' : 'khóa';
+    const displayName = userObj.full_name || userObj.username || `#${userObj.id}`;
+
+    if (!window.confirm(`Bạn có chắc chắn muốn ${actionText} tài khoản "${displayName}" không?`)) {
+      return;
+    }
+
     const newStatus = isCurrentlyLocked ? 1 : 0;
 
     try {
-      const res = await fetch(`http://localhost:5000/api/admin/users/${userId}/status`, {
+      const res = await fetch(`http://localhost:5000/api/admin/users/${userObj.id}/status`, {
         method: 'PATCH',
         headers: getAuthHeader(),
         body: JSON.stringify({ status: newStatus })
       });
 
       if (res.ok) {
-        setUsers(prev => prev.map(u => u.id === userId ? { ...u, status: newStatus } : u));
+        setUsers(prev => prev.map(u => u.id === userObj.id ? { ...u, status: newStatus } : u));
         fetchData();
       } else {
-        alert('Thao tác thất bại.');
+        const data = await res.json().catch(() => ({}));
+        alert(data.message || 'Thao tác thất bại.');
       }
     } catch (err) {
       alert('Lỗi kết nối máy chủ.');
@@ -278,10 +295,6 @@ export default function AdminDashboard() {
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     navigate('/login');
-  };
-
-  const isUserLocked = (status) => {
-    return status === 0 || status === '0' || status === 'LOCKED' || status === 'INACTIVE';
   };
 
   if (loading) {
@@ -301,21 +314,21 @@ export default function AdminDashboard() {
         </div>
 
         <nav className="sidebar-menu">
-          <button 
+          <button
             className={`menu-item ${activeTab === 'overview' ? 'active' : ''}`}
             onClick={() => setActiveTab('overview')}
           >
             📊 Tổng Quan Hệ Thống
           </button>
 
-          <button 
+          <button
             className={`menu-item ${activeTab === 'users' ? 'active' : ''}`}
             onClick={() => setActiveTab('users')}
           >
             👥 Quản Lý Người Dùng <span className="menu-badge">{users.length}</span>
           </button>
 
-          <button 
+          <button
             className={`menu-item ${activeTab === 'departments' ? 'active' : ''}`}
             onClick={() => setActiveTab('departments')}
           >
@@ -420,7 +433,7 @@ export default function AdminDashboard() {
                   ) : (
                     users.map((u) => {
                       const locked = isUserLocked(u.status);
-                      const isStaff = u.role === 'NhanVien' || u.role === 'NHAN_VIEN';
+                      const isStaff = isEmployeeRole(u.role);
                       return (
                         <tr key={u.id}>
                           <td>#{u.id}</td>
@@ -445,7 +458,7 @@ export default function AdminDashboard() {
                           </td>
                           <td className="text-right">
                             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-                              <button 
+                              <button
                                 className="btn-modal-cancel"
                                 style={{ padding: '6px 12px', fontSize: '12.5px' }}
                                 onClick={() => handleOpenEditUser(u)}
@@ -453,10 +466,10 @@ export default function AdminDashboard() {
                                 ✏️ Sửa
                               </button>
 
-                              <button 
+                              <button
                                 className={locked ? 'btn-approve-custom' : 'btn-reject-custom'}
                                 style={{ padding: '6px 12px', fontSize: '12.5px' }}
-                                onClick={() => handleToggleLockUser(u.id, u.status)}
+                                onClick={() => handleToggleLockUser(u)}
                               >
                                 {locked ? 'Mở khóa' : 'Khóa TK'}
                               </button>
@@ -493,29 +506,29 @@ export default function AdminDashboard() {
                 </div>
               ) : (
                 departments.map((dept) => (
-                  <div 
-                    key={dept.id} 
-                    className="project-card" 
+                  <div
+                    key={dept.id}
+                    className="project-card"
                     onClick={() => handleOpenDeptEmployeesModal(dept)}
                     style={{ cursor: 'pointer' }}
                   >
                     <h3 className="project-card-title">🏢 {dept.name}</h3>
                     <p className="project-card-desc">{dept.description || 'Chưa có mô tả chi tiết.'}</p>
-                    
-                    <div 
-                      className="project-card-footer" 
+
+                    <div
+                      className="project-card-footer"
                       style={{ marginTop: '16px', justifyContent: 'flex-end', gap: '8px' }}
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <button 
-                        className="btn-modal-cancel" 
+                      <button
+                        className="btn-modal-cancel"
                         style={{ padding: '6px 12px', fontSize: '12.5px' }}
                         onClick={() => handleOpenEditDept(dept)}
                       >
                         ✏️ Sửa
                       </button>
-                      <button 
-                        className="btn-reject-custom" 
+                      <button
+                        className="btn-reject-custom"
                         style={{ padding: '6px 12px', fontSize: '12.5px' }}
                         onClick={() => handleDeleteDept(dept.id, dept.name)}
                       >
@@ -605,10 +618,10 @@ export default function AdminDashboard() {
             <form onSubmit={handleSaveDept} className="modal-body-form">
               <div className="form-field-group">
                 <label>Tên Phòng Ban *</label>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   className="modal-text-input"
-                  required 
+                  required
                   value={deptForm.name}
                   onChange={(e) => setDeptForm({ ...deptForm, name: e.target.value })}
                 />
@@ -616,7 +629,7 @@ export default function AdminDashboard() {
 
               <div className="form-field-group">
                 <label>Mô tả</label>
-                <textarea 
+                <textarea
                   className="modal-text-input"
                   rows="3"
                   value={deptForm.description}
@@ -650,10 +663,10 @@ export default function AdminDashboard() {
             <form onSubmit={handleSaveUser} className="modal-body-form">
               <div className="form-field-group">
                 <label>Họ và Tên *</label>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   className="modal-text-input"
-                  required 
+                  required
                   value={userForm.full_name}
                   onChange={(e) => setUserForm({ ...userForm, full_name: e.target.value })}
                 />
@@ -661,10 +674,10 @@ export default function AdminDashboard() {
 
               <div className="form-field-group">
                 <label>Tên đăng nhập / Email *</label>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   className="modal-text-input"
-                  required 
+                  required
                   value={userForm.username}
                   onChange={(e) => setUserForm({ ...userForm, username: e.target.value, email: e.target.value })}
                 />
@@ -677,7 +690,7 @@ export default function AdminDashboard() {
                     : 'Mật khẩu *'}
                 </label>
                 <div className="password-input-wrapper">
-                  <input 
+                  <input
                     type={showUserPassword ? 'text' : 'password'}
                     className="modal-text-input"
                     placeholder={
@@ -702,7 +715,7 @@ export default function AdminDashboard() {
 
               <div className="form-field-group">
                 <label>Vai Trò (RBAC) *</label>
-                <select 
+                <select
                   className="modal-select-input"
                   value={userForm.role}
                   onChange={(e) => setUserForm({ ...userForm, role: e.target.value, department_id: '' })}
@@ -713,10 +726,10 @@ export default function AdminDashboard() {
                 </select>
               </div>
 
-              {userForm.role === 'NhanVien' && (
+              {isEmployeeRole(userForm.role) && (
                 <div className="form-field-group">
                   <label>Phòng Ban *</label>
-                  <select 
+                  <select
                     className="modal-select-input"
                     value={userForm.department_id}
                     onChange={(e) => setUserForm({ ...userForm, department_id: e.target.value })}

@@ -3,39 +3,42 @@ import {
   getProjects,
   createProject,
   createTask,
-  getTasks,         // Bổ sung controller lấy danh sách công việc
-  updateTask,       // Bổ sung controller chỉnh sửa công việc
-  deleteTask,       // Bổ sung controller xóa công việc
+  getTasks,
+  updateTask,
+  deleteTask,
   reviewTaskResult,
   getDashboard,
-  getEmployees
+  getEmployees,
+  getDepartments,
+  getDirectorTaskComments,
+  addDirectorTaskComment,
+  getDirectorTaskHistory,
 } from './director.controller.js';
-import { authenticate } from '../../middlewares/auth.middleware.js';
+import { authenticate, authorize } from '../../middlewares/auth.middleware.js';
 
 const router = express.Router();
 
-// Tất cả các route Director đều yêu cầu xác thực Token JWT
-router.use(authenticate);
+// Yêu cầu đăng nhập & đúng vai trò Giám đốc (NFR-03)
+router.use(authenticate, authorize('GiamDoc', 'Giam_Doc', 'Director'));
 
-// 1. Route lấy danh sách Nhân viên cho Dropdown Select
 router.get('/employees', getEmployees);
+router.get('/departments', getDepartments);
 
-// 2. Quản lý danh sách tiến độ
 router.get('/projects', getProjects);
 router.post('/projects', createProject);
 
-// 3. Tạo, Xem, Sửa & Xóa công việc
-router.get('/tasks', getTasks);             // Bổ sung GET /tasks
+router.get('/tasks', getTasks);
 router.post('/tasks', createTask);
-router.put('/tasks/:id', updateTask);        // Bổ sung PUT /tasks/:id (Cập nhật công việc)
-router.delete('/tasks/:id', deleteTask);     // Bổ sung DELETE /tasks/:id (Xóa công việc)
+router.put('/tasks/:id', updateTask);
+router.delete('/tasks/:id', deleteTask);
+router.get('/tasks/:id/history', getDirectorTaskHistory);
 
-// 4. Kiểm tra & Duyệt kết quả công việc
+router.get('/tasks/:id/comments', getDirectorTaskComments);
+router.post('/tasks/:id/comments', addDirectorTaskComment);
+
 router.post('/tasks/review', reviewTaskResult);
 router.post('/tasks/:id/review', reviewTaskResult);
 
-// 5. Xem Dashboard & Báo cáo Realtime
 router.get('/dashboard', getDashboard);
 
-// ⚠️ XUẤT DEFAULT ROUTER ĐỂ SERVER.JS IMPORT ĐƯỢC
 export default router;

@@ -1,29 +1,37 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { 
-  getDashboard, 
-  getProjects, 
-  getTaskList, 
-  createTask, 
+import {
+  getDashboard,
+  getProjects,
+  getTaskList,
+  createTask,
   reviewTaskResult,
-  getEmployees
+  getTaskComments,
+  addTaskComment
 } from '../services/directorService';
 
 const notifyLocal = (type, title, message) => {
   window.dispatchEvent(
     new CustomEvent('local-notification', {
-      detail: { type, title, message },
+      detail: { type, title, message }
     })
   );
 };
 
 const computeRealStatus = (task) => {
   const statusUpper = String(task.status || '').toUpperCase();
-  if (statusUpper === 'COMPLETED' || statusUpper === 'HOAN_THANH') return 'COMPLETED';
-  if (statusUpper === 'CHO_KIEM_TRA' || statusUpper === 'CHO_DUYET') return 'CHO_KIEM_TRA';
-  
+
+  if (statusUpper === 'COMPLETED' || statusUpper === 'HOAN_THANH') {
+    return 'COMPLETED';
+  }
+
+  if (statusUpper === 'CHO_KIEM_TRA' || statusUpper === 'CHO_DUYET') {
+    return 'CHO_KIEM_TRA';
+  }
+
   const dueDate = task.due_date || task.deadline;
-  if (dueDate && new Date(dueDate) < new Date().setHours(0,0,0,0)) {
+
+  if (dueDate && new Date(dueDate) < new Date().setHours(0, 0, 0, 0)) {
     return 'QUA_HAN';
   }
 
@@ -32,50 +40,55 @@ const computeRealStatus = (task) => {
 
 const renderStatusBadge = (status) => {
   switch (status) {
+    case 'PENDING':
+      return <span className="badge-status badge-in-progress">🕒 Chờ thực hiện</span>;
+
     case 'IN_PROGRESS':
       return <span className="badge-status badge-in-progress">🔄 Đang thực hiện</span>;
+
     case 'CHO_KIEM_TRA':
       return (
-        <span className="badge-status badge-pending-review" style={{ backgroundColor: '#fffbeebc', color: '#b45309', border: '1px solid #fde68a' }}>
+        <span
+          className="badge-status badge-pending-review"
+          style={{
+            backgroundColor: '#fffbeebc',
+            color: '#b45309',
+            border: '1px solid #fde68a'
+          }}
+        >
           ⏳ Chờ kiểm tra
         </span>
       );
+
     case 'COMPLETED':
       return <span className="badge-status badge-completed">✓ Hoàn thành</span>;
+
     case 'QUA_HAN':
     case 'OVERDUE':
       return <span className="badge-status badge-overdue">⚠️ Quá hạn</span>;
+
     default:
       return <span className="badge-status badge-in-progress">🔄 Đang thực hiện</span>;
   }
 };
 
 const getStatusText = (status) => {
-  switch (status) {
+  switch (String(status || '').toUpperCase()) {
+    case 'PENDING': return 'Chờ thực hiện';
     case 'IN_PROGRESS': return 'Đang thực hiện';
-    case 'CHO_KIEM_TRA': return 'Chờ kiểm tra';
-    case 'COMPLETED': return 'Hoàn thành';
+    case 'CHO_KIEM_TRA':
+    case 'CHO_DUYET': return 'Chờ kiểm tra';
+    case 'COMPLETED':
+    case 'HOAN_THANH': return 'Hoàn thành';
     case 'QUA_HAN':
     case 'OVERDUE': return 'Quá hạn';
-    default: return 'Đang thực hiện';
+    default: return status || 'Đang thực hiện';
   }
-};
-
-const renderAvatar = (name) => {
-  if (!name) return <span className="user-avatar-circle bg-blue-600">NV</span>;
-  const parts = name.trim().split(' ');
-  const lastName = parts[parts.length - 1] || '';
-  const firstName = parts[0] || '';
-  const initials = (firstName[0] + (lastName[0] || '')).toUpperCase();
-
-  const colors = ['bg-blue-600', 'bg-emerald-600', 'bg-indigo-600', 'bg-amber-600'];
-  const colorIndex = (name.length) % colors.length;
-
-  return <span className={`user-avatar-circle ${colors[colorIndex]}`}>{initials}</span>;
 };
 
 export default function DirectorDashboard() {
   const navigate = useNavigate();
+
   const [activeTab, setActiveTab] = useState('overview');
   const [loading, setLoading] = useState(false);
 
@@ -86,6 +99,7 @@ export default function DirectorDashboard() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
+
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [selectedTaskDetail, setSelectedTaskDetail] = useState(null);
 
@@ -93,11 +107,28 @@ export default function DirectorDashboard() {
   const [directorComment, setDirectorComment] = useState('');
   const [sendingDirectorComment, setSendingDirectorComment] = useState(false);
 
-  const [employees, setEmployees] = useState([]);
+  // State lưu lịch sử tiến độ & lịch sử trạng thái công việc
+  const [taskProgressHistory, setTaskProgressHistory] = useState([]);
+  const [taskStatusHistory, setTaskStatusHistory] = useState([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+
+  // Chỉ lấy danh sách phòng ban, không lấy danh sách nhân viên để giao việc.
   const [departments, setDepartments] = useState([]);
 
-  const [createForm, setCreateForm] = useState({ title: '', description: '', assigned_to: '', due_date: '' });
-  const [editForm, setEditForm] = useState({ title: '', description: '', assigned_to: '', due_date: '' });
+  const [createForm, setCreateForm] = useState({
+    title: '',
+    description: '',
+    department_id: '',
+    due_date: ''
+  });
+
+  const [editForm, setEditForm] = useState({
+    title: '',
+    description: '',
+    department_id: '',
+    due_date: ''
+  });
+
   const [reviewedTasks, setReviewedTasks] = useState({});
 
   const [stats, setStats] = useState({
@@ -114,75 +145,97 @@ export default function DirectorDashboard() {
 
   const getAuthHeader = () => {
     const token = localStorage.getItem('token');
+
     return {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${token}`
     };
   };
 
+  // Lấy danh sách phòng ban.
   useEffect(() => {
-    const fetchInitialData = async () => {
+    const fetchDepartments = async () => {
       try {
-        const [resEmp, resDept] = await Promise.all([
-          getEmployees(),
-          fetch('http://localhost:5000/api/admin/departments', { headers: getAuthHeader() })
-        ]);
+        const response = await fetch(
+          'http://localhost:5000/api/director/departments',
+          { headers: getAuthHeader() }
+        );
 
-        const empData = resEmp.data?.data || resEmp.data || [];
-        const deptData = await resDept.json();
+        if (!response.ok) {
+          throw new Error('Không thể lấy danh sách phòng ban');
+        }
 
-        const empList = Array.isArray(empData) ? empData : [];
-        const deptList = Array.isArray(deptData) ? deptData : (deptData.data || []);
+        const result = await response.json();
 
-        setEmployees(empList);
+        const deptList = Array.isArray(result)
+          ? result
+          : Array.isArray(result.data)
+            ? result.data
+            : [];
+
         setDepartments(deptList);
 
-        if (empList.length > 0) {
-          setCreateForm(prev => ({ ...prev, assigned_to: empList[0].id }));
+        if (deptList.length > 0) {
+          setCreateForm(prev => ({
+            ...prev,
+            department_id: String(deptList[0].id)
+          }));
         }
-      } catch (err) {
-        console.warn('Lỗi lấy dữ liệu ban đầu:', err);
+      } catch (error) {
+        console.error('Lỗi lấy danh sách phòng ban:', error);
       }
     };
 
-    fetchInitialData();
+    fetchDepartments();
   }, []);
 
+  // Tải dữ liệu theo tab.
   const loadDataByTab = async () => {
     setLoading(true);
+
     try {
       if (activeTab === 'overview') {
         const res = await getDashboard();
         const data = res.data?.data || res.data || res;
+
         setStats({
           totalTasks: Number(data.totalTasks) || 0,
           inProgress: Number(data.inProgress) || 0,
           pendingReview: Number(data.pendingReview) || 0,
           completed: Number(data.completed) || 0,
-          overdueTasks: Array.isArray(data.overdueTasks) ? data.overdueTasks : [],
-          pendingReviewTasks: Array.isArray(data.pendingReviewTasks) ? data.pendingReviewTasks : []
+          overdueTasks: Array.isArray(data.overdueTasks)
+            ? data.overdueTasks
+            : [],
+          pendingReviewTasks: Array.isArray(data.pendingReviewTasks)
+            ? data.pendingReviewTasks
+            : []
         });
       }
 
       if (activeTab === 'projects') {
         const res = await getProjects();
         const data = res.data?.data || res.data || res;
+
         setProjectsList(Array.isArray(data) ? data : []);
       }
 
       if (activeTab === 'task-list') {
         const res = await getTaskList();
         const data = res.data?.data || res.data || res;
+
         setTaskList(Array.isArray(data) ? data : []);
       }
 
       if (activeTab === 'review-task') {
         const res = await getDashboard();
         const data = res.data?.data || res.data || res;
+
         setStats(prev => ({
           ...prev,
           pendingReview: Number(data.pendingReview) || 0,
-          pendingReviewTasks: Array.isArray(data.pendingReviewTasks) ? data.pendingReviewTasks : []
+          pendingReviewTasks: Array.isArray(data.pendingReviewTasks)
+            ? data.pendingReviewTasks
+            : []
         }));
       }
     } catch (err) {
@@ -200,8 +253,12 @@ export default function DirectorDashboard() {
     const handleSocketRefresh = () => {
       loadDataByTab();
     };
+
     window.addEventListener('socket-refresh', handleSocketRefresh);
-    return () => window.removeEventListener('socket-refresh', handleSocketRefresh);
+
+    return () => {
+      window.removeEventListener('socket-refresh', handleSocketRefresh);
+    };
   });
 
   const handleLogout = () => {
@@ -210,124 +267,244 @@ export default function DirectorDashboard() {
     navigate('/login');
   };
 
+  // Tạo công việc và giao cho phòng ban.
   const handleModalSubmit = async (e) => {
     e.preventDefault();
+
+    if (!createForm.department_id) {
+      notifyLocal(
+        'TASK_REJECTED',
+        'Chưa chọn phòng ban',
+        'Vui lòng chọn phòng ban phụ trách công việc.'
+      );
+      return;
+    }
+
     try {
-      const payload = { ...createForm, assigned_to: Number(createForm.assigned_to) };
+      const payload = {
+        title: createForm.title.trim(),
+        description: createForm.description.trim(),
+        department_id: Number(createForm.department_id),
+        due_date: createForm.due_date
+      };
+
       await createTask(payload);
 
-      const assignedEmp = employees.find(emp => Number(emp.id) === Number(createForm.assigned_to));
-      const empName = assignedEmp ? assignedEmp.full_name : `Nhân viên #${createForm.assigned_to}`;
+      const department = departments.find(
+        dept => Number(dept.id) === Number(createForm.department_id)
+      );
 
       notifyLocal(
         'TASK_APPROVED',
         'Giao việc thành công!',
-        `Đã phân công nhiệm vụ "${createForm.title}" cho ${empName}.`
+        `Đã giao công việc "${createForm.title}" cho phòng ban ${department?.name || ''}.`
       );
 
       setIsModalOpen(false);
-      setCreateForm({ title: '', description: '', assigned_to: employees.length > 0 ? employees[0].id : '', due_date: '' });
-      loadDataByTab();
+
+      setCreateForm({
+        title: '',
+        description: '',
+        department_id: departments.length
+          ? String(departments[0].id)
+          : '',
+        due_date: ''
+      });
+
+      await loadDataByTab();
     } catch (err) {
-      notifyLocal('TASK_REJECTED', 'Lỗi phân công', 'Không thể tạo công việc lúc này. Vui lòng thử lại.');
+      console.error('Lỗi tạo công việc:', err);
+
+      notifyLocal(
+        'TASK_REJECTED',
+        'Lỗi giao việc',
+        err.response?.data?.message ||
+          'Không thể tạo công việc lúc này. Vui lòng thử lại.'
+      );
     }
   };
 
+  // Mở form sửa công việc.
   const handleOpenEditModal = (task) => {
     setEditingTask(task);
+
     const rawDate = task.due_date || task.deadline;
-    const formattedDate = rawDate ? new Date(rawDate).toISOString().split('T')[0] : '';
+
+    const formattedDate = rawDate
+      ? new Date(rawDate).toISOString().split('T')[0]
+      : '';
+
     setEditForm({
       title: task.title || '',
       description: task.description || '',
-      assigned_to: task.assigned_to || '',
+      department_id: String(task.department_id || ''),
       due_date: formattedDate
     });
+
     setIsEditModalOpen(true);
   };
 
+  // Cập nhật công việc theo phòng ban.
   const handleEditModalSubmit = async (e) => {
     e.preventDefault();
-    try {
-      const res = await fetch(`http://localhost:5000/api/director/tasks/${editingTask.id}`, {
-        method: 'PUT',
-        headers: getAuthHeader(),
-        body: JSON.stringify(editForm)
-      });
 
-      if (res.ok) {
-        notifyLocal('TASK_APPROVED', 'Cập nhật thành công', `Đã lưu thay đổi cho công việc "${editForm.title}".`);
-        setIsEditModalOpen(false);
-        loadDataByTab();
-      } else {
-        const data = await res.json();
-        notifyLocal('TASK_REJECTED', 'Cập nhật thất bại', data.message || 'Vui lòng kiểm tra lại thông tin.');
+    if (!editForm.department_id) {
+      notifyLocal(
+        'TASK_REJECTED',
+        'Chưa chọn phòng ban',
+        'Vui lòng chọn phòng ban phụ trách.'
+      );
+      return;
+    }
+
+    try {
+      const payload = {
+        title: editForm.title.trim(),
+        description: editForm.description.trim(),
+        department_id: Number(editForm.department_id),
+        due_date: editForm.due_date
+      };
+
+      const res = await fetch(
+        `http://localhost:5000/api/director/tasks/${editingTask.id}`,
+        {
+          method: 'PUT',
+          headers: getAuthHeader(),
+          body: JSON.stringify(payload)
+        }
+      );
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        throw new Error(data.message || 'Không thể cập nhật công việc');
       }
+
+      notifyLocal(
+        'TASK_APPROVED',
+        'Cập nhật thành công',
+        `Đã cập nhật công việc "${editForm.title}".`
+      );
+
+      setIsEditModalOpen(false);
+      setEditingTask(null);
+
+      await loadDataByTab();
     } catch (err) {
-      notifyLocal('TASK_REJECTED', 'Lỗi kết nối', 'Không thể kết nối tới máy chủ.');
+      console.error('Lỗi cập nhật:', err);
+
+      notifyLocal(
+        'TASK_REJECTED',
+        'Cập nhật thất bại',
+        err.message || 'Vui lòng kiểm tra lại thông tin.'
+      );
     }
   };
 
+  // Xóa công việc.
   const handleDeleteTask = async (taskId, taskTitle) => {
-    if (!window.confirm(`Bạn có chắc chắn muốn xóa công việc "${taskTitle}" không?`)) return;
+    if (!window.confirm(
+      `Bạn có chắc chắn muốn xóa công việc "${taskTitle}" không?`
+    )) {
+      return;
+    }
 
     try {
-      const res = await fetch(`http://localhost:5000/api/director/tasks/${taskId}`, {
-        method: 'DELETE',
-        headers: getAuthHeader()
-      });
+      const res = await fetch(
+        `http://localhost:5000/api/director/tasks/${taskId}`,
+        {
+          method: 'DELETE',
+          headers: getAuthHeader()
+        }
+      );
 
-      if (res.ok) {
-        notifyLocal('TASK_APPROVED', 'Đã xóa công việc', `Công việc "${taskTitle}" đã được xóa khỏi hệ thống.`);
-        loadDataByTab();
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.message || 'Không thể xóa công việc');
       }
+
+      notifyLocal(
+        'TASK_APPROVED',
+        'Đã xóa công việc',
+        `Công việc "${taskTitle}" đã được xóa khỏi hệ thống.`
+      );
+
+      await loadDataByTab();
     } catch (err) {
-      notifyLocal('TASK_REJECTED', 'Lỗi xóa công việc', 'Không thể kết nối máy chủ khi xóa.');
+      notifyLocal(
+        'TASK_REJECTED',
+        'Lỗi xóa công việc',
+        err.message || 'Không thể kết nối máy chủ khi xóa.'
+      );
     }
   };
 
+  // Mở chi tiết công việc, tải bình luận & lịch sử tiến độ / trạng thái.
   const handleOpenDetailModal = async (task) => {
     setSelectedTaskDetail(task);
     setTaskComments([]);
     setDirectorComment('');
+    setTaskProgressHistory([]);
+    setTaskStatusHistory([]);
+    setLoadingHistory(true);
     setIsDetailModalOpen(true);
 
     try {
-      const res = await fetch(`http://localhost:5000/api/employee/tasks/${task.id}/comments`, {
-        headers: getAuthHeader(),
-      });
-      const data = await res.json();
-      if (Array.isArray(data.comments)) {
-        setTaskComments(data.comments);
-      }
-    } catch (err) {
-      console.warn('Không tải được bình luận:', err);
+      const [cmtRes, historyRes] = await Promise.all([
+        getTaskComments(task.id).catch(() => ({ data: { comments: [] } })),
+        fetch(`http://localhost:5000/api/director/tasks/${task.id}/history`, {
+          headers: getAuthHeader()
+        })
+          .then((r) => (r.ok ? r.json() : { progressHistory: [], statusHistory: [] }))
+          .catch(() => ({ progressHistory: [], statusHistory: [] }))
+      ]);
+
+      setTaskComments(cmtRes.data?.comments || []);
+      setTaskProgressHistory(historyRes.progressHistory || []);
+      setTaskStatusHistory(historyRes.statusHistory || []);
+    } catch (error) {
+      console.error('Lỗi tải chi tiết công việc:', error);
+    } finally {
+      setLoadingHistory(false);
     }
   };
 
+  // Giám đốc gửi bình luận.
   const handleSendDirectorComment = async (e) => {
     e.preventDefault();
-    if (!selectedTaskDetail || !directorComment.trim()) return;
+
+    if (!selectedTaskDetail || !directorComment.trim()) {
+      return;
+    }
 
     setSendingDirectorComment(true);
+
     try {
-      const res = await fetch(`http://localhost:5000/api/employee/tasks/${selectedTaskDetail.id}/comments`, {
-        method: 'POST',
-        headers: getAuthHeader(),
-        body: JSON.stringify({ content: directorComment.trim() }),
-      });
-      const data = await res.json();
-      if (res.ok && data.comment) {
-        setTaskComments((prev) => [...prev, data.comment]);
+      const res = await addTaskComment(
+        selectedTaskDetail.id,
+        directorComment.trim()
+      );
+
+      if (res.data?.comment) {
+        setTaskComments(prev => [
+          ...prev,
+          res.data.comment
+        ]);
+
         setDirectorComment('');
       }
-    } catch {
-      notifyLocal('TASK_REJECTED', 'Lỗi bình luận', 'Không thể gửi bình luận lúc này.');
+    } catch (error) {
+      notifyLocal(
+        'TASK_REJECTED',
+        'Lỗi gửi bình luận',
+        error.response?.data?.message || 'Không thể gửi bình luận.'
+      );
     } finally {
       setSendingDirectorComment(false);
     }
   };
 
+  // Giám đốc duyệt kết quả công việc.
   const handleReviewCard = async (taskItem, status) => {
     const targetId = taskItem.rawId || taskItem.id;
     const isApproved = status === 'COMPLETED';
@@ -337,43 +514,78 @@ export default function DirectorDashboard() {
     try {
       await reviewTaskResult({
         task_id: targetId,
-        status: status,
+        status,
         approved: isApproved,
-        note: isApproved ? 'Xác nhận Đạt & Hoàn thành' : 'Chưa đạt - Yêu cầu sửa'
+        note: isApproved
+          ? 'Xác nhận Đạt & Hoàn thành'
+          : 'Chưa đạt - Yêu cầu sửa'
       });
 
       notifyLocal(
         isApproved ? 'TASK_APPROVED' : 'TASK_REJECTED',
-        isApproved ? 'Đã duyệt Đạt & Hoàn thành' : 'Đã gửi yêu cầu chỉnh sửa',
+        isApproved
+          ? 'Đã duyệt Đạt & Hoàn thành'
+          : 'Đã gửi yêu cầu chỉnh sửa',
         isApproved
           ? `Nghiệm thu thành công nhiệm vụ [${displayTaskId}].`
           : `Đã trả lại nhiệm vụ [${displayTaskId}] để nhân viên chỉnh sửa.`
       );
 
-      setReviewedTasks(prev => ({ ...prev, [taskKey]: { isApproved, displayId: displayTaskId } }));
-      loadDataByTab();
+      setReviewedTasks(prev => ({
+        ...prev,
+        [taskKey]: {
+          isApproved,
+          displayId: displayTaskId
+        }
+      }));
+
+      await loadDataByTab();
     } catch (err) {
-      notifyLocal('TASK_REJECTED', 'Lỗi duyệt bài', 'Không thể gửi kết quả duyệt lúc này.');
+      console.error('Lỗi duyệt kết quả:', err);
+
+      notifyLocal(
+        'TASK_REJECTED',
+        'Lỗi duyệt bài',
+        'Không thể gửi kết quả duyệt lúc này.'
+      );
     }
   };
 
   const total = stats.totalTasks > 0 ? stats.totalTasks : 1;
-  const completedPercent = ((stats.completed / total) * 100).toFixed(1);
-  const inProgressPercent = ((stats.inProgress / total) * 100).toFixed(1);
-  const pendingPercent = ((stats.pendingReview / total) * 100).toFixed(1);
-  const overduePercent = (((stats.overdueTasks?.length || 0) / total) * 100).toFixed(1);
 
+  const completedPercent = (
+    (stats.completed / total) * 100
+  ).toFixed(1);
+
+  const inProgressPercent = (
+    (stats.inProgress / total) * 100
+  ).toFixed(1);
+
+  const pendingPercent = (
+    (stats.pendingReview / total) * 100
+  ).toFixed(1);
+
+  const overduePercent = (
+    ((stats.overdueTasks?.length || 0) / total) * 100
+  ).toFixed(1);
+
+  // Lọc công việc theo tên, phòng ban và trạng thái.
   const filteredTasks = Array.isArray(taskList)
     ? taskList
-        .filter(t => t.title?.toLowerCase().includes(searchTerm.toLowerCase()))
-        .filter(t => {
-          const realStatus = computeRealStatus(t);
+        .filter(task =>
+          task.title?.toLowerCase().includes(searchTerm.toLowerCase())
+        )
+        .filter(task => {
+          const realStatus = computeRealStatus(task);
+
           if (statusFilter === 'ALL') return true;
+
           return realStatus === statusFilter;
         })
-        .filter(t => {
+        .filter(task => {
           if (deptFilter === 'ALL') return true;
-          return String(t.department_id) === String(deptFilter);
+
+          return String(task.department_id) === String(deptFilter);
         })
     : [];
 
@@ -392,23 +604,27 @@ export default function DirectorDashboard() {
           >
             📊 Dashboard & Báo cáo
           </button>
+
           <button
             className={`menu-item ${activeTab === 'projects' ? 'active' : ''}`}
             onClick={() => setActiveTab('projects')}
           >
             📈 Tiến độ Công việc
           </button>
+
           <button
             className={`menu-item ${activeTab === 'task-list' ? 'active' : ''}`}
             onClick={() => setActiveTab('task-list')}
           >
             ≡ Danh sách Công việc
           </button>
+
           <button
             className={`menu-item ${activeTab === 'review-task' ? 'active' : ''}`}
             onClick={() => setActiveTab('review-task')}
           >
-            ☑ Kiểm tra Kết quả <span className="menu-badge">{stats.pendingReview}</span>
+            ☑ Kiểm tra Kết quả
+            <span className="menu-badge">{stats.pendingReview}</span>
           </button>
         </nav>
 
@@ -420,18 +636,22 @@ export default function DirectorDashboard() {
       </aside>
 
       <main className="main-content">
+
+        {/* TIẾN ĐỘ CÔNG VIỆC */}
         {activeTab === 'projects' && (
           <div className="tab-pane">
             <div className="task-page-header page-header-center">
               <div className="header-text-box">
                 <h1 className="page-main-title">Tiến độ Công việc</h1>
-                <p className="page-sub-title">Theo dõi tiến độ tổng thể các công việc đang triển khai.</p>
+                <p className="page-sub-title">
+                  Theo dõi tiến độ tổng thể các công việc đang triển khai.
+                </p>
               </div>
             </div>
 
             <div className="projects-grid">
-              {Array.isArray(projectsList) && projectsList.length > 0 ? (
-                projectsList.map((prj) => {
+              {projectsList.length > 0 ? (
+                projectsList.map(prj => {
                   const currentStatus = computeRealStatus(prj);
                   const isOverdue = currentStatus === 'QUA_HAN';
 
@@ -439,26 +659,31 @@ export default function DirectorDashboard() {
                     <div key={prj.id} className="project-card">
                       <div className="project-card-top">
                         {renderStatusBadge(currentStatus)}
-                        <span className="project-id-badge">{prj.id_code || `TSK-${prj.id}`}</span>
+                        <span className="project-id-badge">
+                          {prj.id_code || `TSK-${prj.id}`}
+                        </span>
                       </div>
 
                       <h3 className="project-card-title">{prj.title}</h3>
-                      <p className="project-card-desc">{prj.description || 'Chưa có mô tả chi tiết'}</p>
+
+                      <p className="project-card-desc">
+                        {prj.description || 'Chưa có mô tả chi tiết'}
+                      </p>
 
                       <div className="project-meta-grid">
                         <div>
-                          <span className="meta-title">Người thực hiện:</span>
+                          <span className="meta-title">Phòng ban phụ trách:</span>
                           <div className="meta-value">
-                            {prj.manager || 'Chưa phân công'}
-                            <div style={{ fontSize: '11px', color: '#64748b', fontWeight: '500', marginTop: '3px' }}>
-                              🏢 {prj.department_name || 'Chưa xếp PB'}
-                            </div>
+                            🏢 {prj.department_name || 'Chưa xếp phòng ban'}
                           </div>
                         </div>
+
                         <div>
                           <span className="meta-title">Hạn chót:</span>
                           <div className={`meta-value ${isOverdue ? 'text-overdue-highlight' : ''}`}>
-                            {prj.due_date ? new Date(prj.due_date).toLocaleDateString('vi-VN') : 'Chưa có'}
+                            {prj.due_date
+                              ? new Date(prj.due_date).toLocaleDateString('vi-VN')
+                              : 'Chưa có'}
                           </div>
                         </div>
                       </div>
@@ -466,19 +691,30 @@ export default function DirectorDashboard() {
                       <div className="project-progress-box">
                         <div className="progress-text-row">
                           <span>Tiến độ thực hiện</span>
-                          <span className="progress-percent-text">{prj.progress || 0}%</span>
+                          <span className="progress-percent-text">
+                            {prj.progress || 0}%
+                          </span>
                         </div>
+
                         <div className="project-progress-track">
-                          <div 
-                            className={`project-progress-fill ${isOverdue ? 'fill-red-bright' : ''}`} 
+                          <div
+                            className={`project-progress-fill ${isOverdue ? 'fill-red-bright' : ''}`}
                             style={{ width: `${prj.progress || 0}%` }}
-                          ></div>
+                          />
                         </div>
                       </div>
 
                       <div className="project-card-footer">
-                        <span className="task-count-text">Trạng thái: <strong>{getStatusText(currentStatus)}</strong></span>
-                        <button className="btn-view-detail" onClick={() => handleOpenDetailModal(prj)}>Xem chi tiết →</button>
+                        <span className="task-count-text">
+                          Trạng thái: <strong>{getStatusText(currentStatus)}</strong>
+                        </span>
+
+                        <button
+                          className="btn-view-detail"
+                          onClick={() => handleOpenDetailModal(prj)}
+                        >
+                          Xem chi tiết →
+                        </button>
                       </div>
                     </div>
                   );
@@ -490,40 +726,59 @@ export default function DirectorDashboard() {
           </div>
         )}
 
+        {/* DANH SÁCH CÔNG VIỆC */}
         {activeTab === 'task-list' && (
           <div className="tab-pane">
             <div className="task-page-header page-header-center position-relative-header">
               <div className="header-text-box">
                 <h1 className="page-main-title">Danh sách Công việc</h1>
-                <p className="page-sub-title">Quản lý, phân công công việc và theo dõi hạn chót.</p>
+                <p className="page-sub-title">
+                  Quản lý, giao công việc cho phòng ban và theo dõi hạn chót.
+                </p>
               </div>
 
-              <button className="btn-create-modal btn-modal-absolute" onClick={() => setIsModalOpen(true)}>
-                + Tạo & Phân công Công việc
+              <button
+                className="btn-create-modal btn-modal-absolute"
+                onClick={() => setIsModalOpen(true)}
+              >
+                + Tạo & Giao Công việc
               </button>
             </div>
 
             <div className="task-filter-bar">
               <div className="search-input-box">
                 <span className="search-icon">🔍</span>
-                <input 
-                  type="text" 
-                  placeholder="Tìm tên công việc..." 
+
+                <input
+                  type="text"
+                  placeholder="Tìm tên công việc..."
                   className="input-search"
                   value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
+                  onChange={e => setSearchTerm(e.target.value)}
                 />
               </div>
 
-              <select className="select-status-filter" value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)}>
+              <select
+                className="select-status-filter"
+                value={deptFilter}
+                onChange={e => setDeptFilter(e.target.value)}
+              >
                 <option value="ALL">Tất cả phòng ban</option>
-                {departments.map((d) => (
-                  <option key={d.id} value={d.id}>{d.name}</option>
+
+                {departments.map(dept => (
+                  <option key={dept.id} value={dept.id}>
+                    {dept.name}
+                  </option>
                 ))}
               </select>
 
-              <select className="select-status-filter" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+              <select
+                className="select-status-filter"
+                value={statusFilter}
+                onChange={e => setStatusFilter(e.target.value)}
+              >
                 <option value="ALL">Tất cả trạng thái</option>
+                <option value="PENDING">Chờ thực hiện</option>
                 <option value="IN_PROGRESS">Đang thực hiện</option>
                 <option value="CHO_KIEM_TRA">Chờ kiểm tra</option>
                 <option value="COMPLETED">Hoàn thành</option>
@@ -536,41 +791,64 @@ export default function DirectorDashboard() {
                 <thead>
                   <tr>
                     <th>MÃ & TIÊU ĐỀ</th>
-                    <th>NGƯỜI THỰC HIỆN</th>
+                    <th>PHÒNG BAN PHỤ TRÁCH</th>
                     <th>HẠN CHÓT (DEADLINE)</th>
                     <th>TIẾN ĐỘ</th>
                     <th>TRẠNG THÁI</th>
                     <th className="text-right">THAO TÁC</th>
                   </tr>
                 </thead>
+
                 <tbody>
                   {filteredTasks.length > 0 ? (
-                    filteredTasks.map((task) => {
+                    filteredTasks.map(task => {
                       const currentStatus = computeRealStatus(task);
                       const isOverdue = currentStatus === 'QUA_HAN';
-                      
+
                       let overdueDays = 0;
-                      if (isOverdue && task.due_date) {
-                        const diffTime = Math.abs(new Date() - new Date(task.due_date));
-                        overdueDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+
+                      if (isOverdue && (task.due_date || task.deadline)) {
+                        const diffTime = Math.abs(
+                          new Date() - new Date(task.due_date || task.deadline)
+                        );
+
+                        overdueDays = Math.ceil(
+                          diffTime / (1000 * 60 * 60 * 24)
+                        );
                       }
 
                       return (
                         <tr key={task.id}>
                           <td>
                             <div className="cell-title">{task.title}</div>
+
                             <div className="cell-sub-info">
-                              <span className="code-text">{task.task_code || task.id_code || `TSK-${task.id}`}</span>
+                              <span className="code-text">
+                                {task.task_code || task.id_code || `TSK-${task.id}`}
+                              </span>
                             </div>
                           </td>
 
                           <td>
                             <div className="user-assignee-box">
-                              {renderAvatar(task.assignee_name || task.manager)}
+                              <div className="user-avatar-circle bg-blue-600">
+                                🏢
+                              </div>
+
                               <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                <span className="user-name">{task.assignee_name || task.manager || 'Chưa phân công'}</span>
-                                <small style={{ fontSize: '11px', color: '#64748b', fontWeight: '500', marginTop: '2px' }}>
-                                  🏢 {task.department_name || 'Chưa xếp PB'}
+                                <span className="user-name">
+                                  {task.department_name || 'Chưa xếp phòng ban'}
+                                </span>
+
+                                <small
+                                  style={{
+                                    fontSize: '11px',
+                                    color: '#64748b',
+                                    fontWeight: '500',
+                                    marginTop: '2px'
+                                  }}
+                                >
+                                  Các nhân viên thuộc phòng ban phối hợp thực hiện
                                 </small>
                               </div>
                             </div>
@@ -578,8 +856,13 @@ export default function DirectorDashboard() {
 
                           <td>
                             <div className={`deadline-text ${isOverdue ? 'text-overdue-highlight' : ''}`}>
-                              {task.due_date ? new Date(task.due_date).toLocaleDateString('vi-VN') : (task.deadline ? new Date(task.deadline).toLocaleDateString('vi-VN') : 'Chưa có')}
+                              {task.due_date
+                                ? new Date(task.due_date).toLocaleDateString('vi-VN')
+                                : task.deadline
+                                  ? new Date(task.deadline).toLocaleDateString('vi-VN')
+                                  : 'Chưa có'}
                             </div>
+
                             {isOverdue && (
                               <div className="overdue-sub-days">
                                 Quá hạn {overdueDays > 0 ? overdueDays : 1} ngày
@@ -589,12 +872,15 @@ export default function DirectorDashboard() {
 
                           <td>
                             <div className="progress-cell-wrapper">
-                              <span className="progress-num">{task.progress || 0}%</span>
+                              <span className="progress-num">
+                                {task.progress || 0}%
+                              </span>
+
                               <div className="progress-bar-track-thin">
-                                <div 
+                                <div
                                   className={`progress-bar-fill-thin ${isOverdue ? 'fill-red-bright' : 'fill-orange-bright'}`}
                                   style={{ width: `${task.progress || 0}%` }}
-                                ></div>
+                                />
                               </div>
                             </div>
                           </td>
@@ -602,13 +888,30 @@ export default function DirectorDashboard() {
                           <td>{renderStatusBadge(currentStatus)}</td>
 
                           <td className="text-right">
-                            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', alignItems: 'center' }}>
+                            <div
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'flex-end',
+                                gap: '8px',
+                                alignItems: 'center'
+                              }}
+                            >
                               {currentStatus === 'CHO_KIEM_TRA' && (
-                                <button className="btn-action-review-highlight" onClick={() => setActiveTab('review-task')}>
+                                <button
+                                  className="btn-action-review-highlight"
+                                  onClick={() => setActiveTab('review-task')}
+                                >
                                   Duyệt ngay
                                 </button>
                               )}
-                              <button className="btn-action-detail" onClick={() => handleOpenDetailModal(task)}>Chi tiết</button>
+
+                              <button
+                                className="btn-action-detail"
+                                onClick={() => handleOpenDetailModal(task)}
+                              >
+                                Chi tiết
+                              </button>
+
                               <button
                                 className="btn-modal-cancel"
                                 style={{ padding: '5px 10px', fontSize: '12px' }}
@@ -616,6 +919,7 @@ export default function DirectorDashboard() {
                               >
                                 ✏️ Sửa
                               </button>
+
                               <button
                                 className="btn-reject-custom"
                                 style={{ padding: '5px 10px', fontSize: '12px' }}
@@ -630,7 +934,9 @@ export default function DirectorDashboard() {
                     })
                   ) : (
                     <tr>
-                      <td colSpan="6" style={{ textAlign: 'center', padding: '20px' }}>Không có công việc nào.</td>
+                      <td colSpan="6" style={{ textAlign: 'center', padding: '20px' }}>
+                        Không có công việc nào.
+                      </td>
                     </tr>
                   )}
                 </tbody>
@@ -639,12 +945,15 @@ export default function DirectorDashboard() {
           </div>
         )}
 
+        {/* DASHBOARD */}
         {activeTab === 'overview' && (
           <div className="tab-pane">
             <div className="task-page-header page-header-center">
               <div className="header-text-box">
                 <h1 className="page-main-title">Dashboard & Báo cáo</h1>
-                <p className="page-sub-title">Tổng quan chỉ số và thống kê hiệu suất công việc realtime.</p>
+                <p className="page-sub-title">
+                  Tổng quan chỉ số và thống kê hiệu suất công việc realtime.
+                </p>
               </div>
             </div>
 
@@ -662,7 +971,9 @@ export default function DirectorDashboard() {
                 <div className="stat-card-info">
                   <span className="stat-card-label">Đang thực hiện</span>
                   <div className="stat-card-value text-blue">{stats.inProgress}</div>
-                  <span className="stat-card-sub text-muted">⏳ {stats.pendingReview} đang chờ duyệt</span>
+                  <span className="stat-card-sub text-muted">
+                    ⏳ {stats.pendingReview} đang chờ duyệt
+                  </span>
                 </div>
                 <div className="stat-card-icon icon-lightblue">⚡</div>
               </div>
@@ -671,7 +982,9 @@ export default function DirectorDashboard() {
                 <div className="stat-card-info">
                   <span className="stat-card-label">Hoàn thành</span>
                   <div className="stat-card-value text-green">{stats.completed}</div>
-                  <span className="stat-card-sub text-green">✓ Đạt tỷ lệ {completedPercent}%</span>
+                  <span className="stat-card-sub text-green">
+                    ✓ Đạt tỷ lệ {completedPercent}%
+                  </span>
                 </div>
                 <div className="stat-card-icon icon-green">✓</div>
               </div>
@@ -679,7 +992,9 @@ export default function DirectorDashboard() {
               <div className="stat-card-v2 card-border-red">
                 <div className="stat-card-info">
                   <span className="stat-card-label text-red">Công việc Quá hạn</span>
-                  <div className="stat-card-value text-red">{stats.overdueTasks?.length || 0}</div>
+                  <div className="stat-card-value text-red">
+                    {stats.overdueTasks?.length || 0}
+                  </div>
                   <span className="stat-card-sub text-red">⚠️ Cần xử lý gấp</span>
                 </div>
                 <div className="stat-card-icon icon-red">⏰</div>
@@ -699,7 +1014,7 @@ export default function DirectorDashboard() {
                     <span>{completedPercent}%</span>
                   </div>
                   <div className="progress-bar-bg">
-                    <div className="progress-bar-fill bg-green" style={{ width: `${completedPercent}%` }}></div>
+                    <div className="progress-bar-fill bg-green" style={{ width: `${completedPercent}%` }} />
                   </div>
                 </div>
 
@@ -709,7 +1024,7 @@ export default function DirectorDashboard() {
                     <span>{inProgressPercent}%</span>
                   </div>
                   <div className="progress-bar-bg">
-                    <div className="progress-bar-fill bg-blue" style={{ width: `${inProgressPercent}%` }}></div>
+                    <div className="progress-bar-fill bg-blue" style={{ width: `${inProgressPercent}%` }} />
                   </div>
                 </div>
 
@@ -719,7 +1034,7 @@ export default function DirectorDashboard() {
                     <span>{pendingPercent}%</span>
                   </div>
                   <div className="progress-bar-bg">
-                    <div className="progress-bar-fill bg-orange" style={{ width: `${pendingPercent}%` }}></div>
+                    <div className="progress-bar-fill bg-orange" style={{ width: `${pendingPercent}%` }} />
                   </div>
                 </div>
 
@@ -729,17 +1044,27 @@ export default function DirectorDashboard() {
                     <span className="text-red">{overduePercent}%</span>
                   </div>
                   <div className="progress-bar-bg">
-                    <div className="progress-bar-fill bg-red" style={{ width: `${overduePercent}%` }}></div>
+                    <div className="progress-bar-fill bg-red" style={{ width: `${overduePercent}%` }} />
                   </div>
                 </div>
               </div>
 
               <div className="content-card">
                 <h3 className="text-red card-title-icon">⚠️ Cảnh báo Hạn chót</h3>
-                <p className="card-description">Các công việc chưa hoàn thành đã vượt quá Deadline quy định:</p>
 
-                {Array.isArray(stats.overdueTasks) && stats.overdueTasks.length > 0 ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '16px' }}>
+                <p className="card-description">
+                  Các công việc chưa hoàn thành đã vượt quá Deadline quy định:
+                </p>
+
+                {stats.overdueTasks?.length > 0 ? (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '10px',
+                      marginBottom: '16px'
+                    }}
+                  >
                     {stats.overdueTasks.slice(0, 4).map((item, idx) => (
                       <div
                         key={item.id || idx}
@@ -751,17 +1076,21 @@ export default function DirectorDashboard() {
                           backgroundColor: '#fef2f2',
                           border: '1px solid #fecaca',
                           borderRadius: '8px',
-                          textAlign: 'left',
+                          textAlign: 'left'
                         }}
                       >
                         <div>
                           <div style={{ fontWeight: '700', fontSize: '13.5px', color: '#991b1b' }}>
                             [{item.task_code || `TSK-${item.id}`}] {item.title}
                           </div>
+
                           <div style={{ fontSize: '12px', color: '#7f1d1d', marginTop: '3px' }}>
-                            👤 {item.assignee_name || 'Chưa phân công'} • Hạn: {item.due_date_str}
+                            🏢 {item.department_name || 'Chưa có phòng ban'}
+                            {' • '}
+                            Hạn: {item.due_date_str}
                           </div>
                         </div>
+
                         <span
                           style={{
                             backgroundColor: '#dc2626',
@@ -770,7 +1099,7 @@ export default function DirectorDashboard() {
                             fontWeight: '700',
                             padding: '4px 9px',
                             borderRadius: '999px',
-                            whiteSpace: 'nowrap',
+                            whiteSpace: 'nowrap'
                           }}
                         >
                           Trễ {item.overdue_days || 1} ngày
@@ -787,14 +1116,17 @@ export default function DirectorDashboard() {
                       borderRadius: '8px',
                       fontSize: '13px',
                       marginBottom: '16px',
-                      border: '1px solid #bbf7d0',
+                      border: '1px solid #bbf7d0'
                     }}
                   >
                     🎉 Tuyệt vời! Hiện tại không có công việc nào bị quá hạn.
                   </div>
                 )}
 
-                <button className="btn-link-all" onClick={() => setActiveTab('task-list')}>
+                <button
+                  className="btn-link-all"
+                  onClick={() => setActiveTab('task-list')}
+                >
                   Xem tất cả trong Danh sách công việc →
                 </button>
               </div>
@@ -802,19 +1134,22 @@ export default function DirectorDashboard() {
           </div>
         )}
 
+        {/* KIỂM TRA KẾT QUẢ */}
         {activeTab === 'review-task' && (
           <div className="tab-pane">
             <div className="task-page-header page-header-center">
               <div className="header-text-box">
                 <h1 className="page-main-title">Kiểm tra & Duyệt Kết quả</h1>
-                <p className="page-sub-title">Xem xét và đánh giá các báo cáo kết quả công việc từ nhân viên.</p>
+                <p className="page-sub-title">
+                  Xem xét và đánh giá các báo cáo kết quả công việc từ nhân viên.
+                </p>
               </div>
             </div>
 
             <div className="review-container">
               <div className="review-list">
-                {Array.isArray(stats.pendingReviewTasks) && stats.pendingReviewTasks.length > 0 ? (
-                  stats.pendingReviewTasks.map((task) => {
+                {stats.pendingReviewTasks.length > 0 ? (
+                  stats.pendingReviewTasks.map(task => {
                     const taskKey = task.id || task.rawId;
                     const reviewState = reviewedTasks[taskKey];
 
@@ -822,7 +1157,7 @@ export default function DirectorDashboard() {
                       return (
                         <div key={taskKey} className="reviewed-success-card">
                           <span>
-                            {reviewState.isApproved 
+                            {reviewState.isApproved
                               ? `✅ Công việc ${reviewState.displayId} đã được duyệt Đạt và Hoàn thành.`
                               : `⚠️ Công việc ${reviewState.displayId} đã được trả về trạng thái Yêu cầu sửa.`}
                           </span>
@@ -834,12 +1169,16 @@ export default function DirectorDashboard() {
                       <div key={taskKey} className="review-card">
                         <div className="card-top-row">
                           <div className="task-meta-info">
-                            <span className="task-code">{task.id || `TSK-${task.rawId}`}</span>
+                            <span className="task-code">
+                              {task.id || `TSK-${task.rawId}`}
+                            </span>
                           </div>
-                          
+
                           <div className="submitter-info-row">
                             <span className="meta-label">Người nộp:</span>
-                            <span className="submitter-badge">{task.submitter || 'Nhân viên'}</span>
+                            <span className="submitter-badge">
+                              {task.submitter || 'Nhân viên'}
+                            </span>
                             <span className="meta-label">Thời điểm:</span>
                             <span className="time-text">{task.submitted_at}</span>
                           </div>
@@ -852,11 +1191,18 @@ export default function DirectorDashboard() {
                             <span>📎 Nội dung & Bằng chứng kết quả đã gửi:</span>
                           </div>
 
-                          <p className="proof-quote">"{task.submission_content}"</p>
+                          <p className="proof-quote">
+                            "{task.submission_content}"
+                          </p>
 
                           {task.proof_link && (
                             <div className="proof-badge">
-                              <a href={task.proof_link} target="_blank" rel="noreferrer" className="proof-url">
+                              <a
+                                href={task.proof_link}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="proof-url"
+                              >
                                 🔗 {task.proof_label || task.proof_link}
                               </a>
                             </div>
@@ -900,78 +1246,119 @@ export default function DirectorDashboard() {
         )}
       </main>
 
-      {/* MODAL TẠO & PHÂN CÔNG */}
+      {/* MODAL TẠO CÔNG VIỆC */}
       {isModalOpen && (
         <div className="modal-backdrop">
           <div className="modal-card">
             <div className="modal-header">
               <div className="modal-header-title">
                 <span className="modal-icon-plus">+</span>
-                <h2>Tạo & Phân công Công việc</h2>
+                <h2>Tạo & Giao Công việc</h2>
               </div>
-              <button className="modal-close-btn" onClick={() => setIsModalOpen(false)}>✕</button>
+
+              <button
+                className="modal-close-btn"
+                onClick={() => setIsModalOpen(false)}
+              >
+                ✕
+              </button>
             </div>
 
             <form onSubmit={handleModalSubmit} className="modal-body-form">
               <div className="form-field-group">
                 <label>Tiêu đề công việc *</label>
-                <input 
-                  type="text" 
+
+                <input
+                  type="text"
                   className="modal-text-input"
-                  placeholder="Nhập tên nhiệm vụ..." 
+                  placeholder="Nhập tên nhiệm vụ..."
                   value={createForm.title}
-                  onChange={(e) => setCreateForm({ ...createForm, title: e.target.value })}
+                  onChange={e =>
+                    setCreateForm({
+                      ...createForm,
+                      title: e.target.value
+                    })
+                  }
                   required
                 />
               </div>
 
               <div className="form-field-group">
                 <label>Mô tả công việc</label>
-                <textarea 
+
+                <textarea
                   className="modal-text-input"
-                  placeholder="Nhập chi tiết mô tả công việc..." 
+                  placeholder="Nhập chi tiết mô tả công việc..."
                   value={createForm.description}
-                  onChange={(e) => setCreateForm({ ...createForm, description: e.target.value })}
+                  onChange={e =>
+                    setCreateForm({
+                      ...createForm,
+                      description: e.target.value
+                    })
+                  }
                   rows="3"
                 />
               </div>
 
               <div className="form-two-cols">
                 <div className="form-field-group">
-                  <label>Người thực hiện *</label>
-                  <select 
+                  <label>Phòng ban phụ trách *</label>
+
+                  <select
                     className="modal-select-input"
-                    value={createForm.assigned_to}
-                    onChange={(e) => setCreateForm({ ...createForm, assigned_to: e.target.value })}
+                    value={createForm.department_id}
+                    onChange={e =>
+                      setCreateForm({
+                        ...createForm,
+                        department_id: e.target.value
+                      })
+                    }
                     required
                   >
-                    {Array.isArray(employees) && employees.length > 0 ? (
-                      employees.map((emp) => (
-                        <option key={emp.id} value={emp.id}>
-                          {emp.full_name} (ID: {emp.id})
-                        </option>
-                      ))
-                    ) : (
-                      <option value="">-- Chưa có dữ liệu nhân viên --</option>
-                    )}
+                    <option value="">-- Chọn phòng ban --</option>
+
+                    {departments.map(dept => (
+                      <option key={dept.id} value={dept.id}>
+                        {dept.name}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
                 <div className="form-field-group">
                   <label>Thời hạn (Deadline) *</label>
-                  <input 
-                    type="date" 
+
+                  <input
+                    type="date"
                     className="modal-date-input"
                     value={createForm.due_date}
-                    onChange={(e) => setCreateForm({ ...createForm, due_date: e.target.value })}
+                    onChange={e =>
+                      setCreateForm({
+                        ...createForm,
+                        due_date: e.target.value
+                      })
+                    }
                     required
                   />
                 </div>
               </div>
 
               <div className="modal-footer-actions">
-                <button type="button" className="btn-modal-cancel" onClick={() => setIsModalOpen(false)}>Hủy</button>
-                <button type="submit" className="btn-modal-submit">Lưu & Giao việc</button>
+                <button
+                  type="button"
+                  className="btn-modal-cancel"
+                  onClick={() => setIsModalOpen(false)}
+                >
+                  Hủy
+                </button>
+
+                <button
+                  type="submit"
+                  className="btn-modal-submit"
+                  disabled={departments.length === 0}
+                >
+                  Lưu & Giao việc
+                </button>
               </div>
             </form>
           </div>
@@ -987,92 +1374,157 @@ export default function DirectorDashboard() {
                 <span className="modal-icon-plus">✏️</span>
                 <h2>Sửa Thông Tin Công Việc</h2>
               </div>
-              <button className="modal-close-btn" onClick={() => setIsEditModalOpen(false)}>✕</button>
+
+              <button
+                className="modal-close-btn"
+                onClick={() => setIsEditModalOpen(false)}
+              >
+                ✕
+              </button>
             </div>
 
             <form onSubmit={handleEditModalSubmit} className="modal-body-form">
               <div className="form-field-group">
                 <label>Tiêu đề công việc *</label>
-                <input 
-                  type="text" 
+
+                <input
+                  type="text"
                   className="modal-text-input"
                   value={editForm.title}
-                  onChange={(e) => setEditForm({ ...editForm, title: e.target.value })}
+                  onChange={e =>
+                    setEditForm({
+                      ...editForm,
+                      title: e.target.value
+                    })
+                  }
                   required
                 />
               </div>
 
               <div className="form-field-group">
                 <label>Mô tả công việc</label>
-                <textarea 
+
+                <textarea
                   className="modal-text-input"
                   value={editForm.description}
-                  onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
+                  onChange={e =>
+                    setEditForm({
+                      ...editForm,
+                      description: e.target.value
+                    })
+                  }
                   rows="3"
                 />
               </div>
 
               <div className="form-two-cols">
                 <div className="form-field-group">
-                  <label>Người thực hiện *</label>
-                  <select 
+                  <label>Phòng ban phụ trách *</label>
+
+                  <select
                     className="modal-select-input"
-                    value={editForm.assigned_to}
-                    onChange={(e) => setEditForm({ ...editForm, assigned_to: e.target.value })}
+                    value={editForm.department_id}
+                    onChange={e =>
+                      setEditForm({
+                        ...editForm,
+                        department_id: e.target.value
+                      })
+                    }
                     required
                   >
-                    {Array.isArray(employees) && employees.length > 0 ? (
-                      employees.map((emp) => (
-                        <option key={emp.id} value={emp.id}>
-                          {emp.full_name} (ID: {emp.id})
-                        </option>
-                      ))
-                    ) : (
-                      <option value="">-- Chưa có dữ liệu nhân viên --</option>
-                    )}
+                    <option value="">-- Chọn phòng ban --</option>
+
+                    {departments.map(dept => (
+                      <option key={dept.id} value={dept.id}>
+                        {dept.name}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
                 <div className="form-field-group">
                   <label>Thời hạn (Deadline) *</label>
-                  <input 
-                    type="date" 
+
+                  <input
+                    type="date"
                     className="modal-date-input"
                     value={editForm.due_date}
-                    onChange={(e) => setEditForm({ ...editForm, due_date: e.target.value })}
+                    onChange={e =>
+                      setEditForm({
+                        ...editForm,
+                        due_date: e.target.value
+                      })
+                    }
                     required
                   />
                 </div>
               </div>
 
               <div className="modal-footer-actions">
-                <button type="button" className="btn-modal-cancel" onClick={() => setIsEditModalOpen(false)}>Hủy</button>
-                <button type="submit" className="btn-modal-submit">Cập Nhật</button>
+                <button
+                  type="button"
+                  className="btn-modal-cancel"
+                  onClick={() => setIsEditModalOpen(false)}
+                >
+                  Hủy
+                </button>
+
+                <button type="submit" className="btn-modal-submit">
+                  Cập Nhật
+                </button>
               </div>
             </form>
           </div>
         </div>
       )}
 
-      {/* MODAL CHI TIẾT + TRAO ĐỔI & BÌNH LUẬN */}
+      {/* MODAL CHI TIẾT CÔNG VIỆC */}
       {isDetailModalOpen && selectedTaskDetail && (
         <div className="modal-backdrop">
-          <div className="modal-card" style={{ width: '620px' }}>
+          <div className="modal-card" style={{ width: '640px' }}>
             <div className="modal-header">
               <div className="modal-header-title">
                 <span className="modal-icon-plus">📋</span>
-                <h2>Chi Tiết Công Việc ({selectedTaskDetail.task_code || selectedTaskDetail.id_code || `TSK-${selectedTaskDetail.id}`})</h2>
+                <h2>
+                  Chi Tiết Công Việc (
+                  {selectedTaskDetail.task_code ||
+                    selectedTaskDetail.id_code ||
+                    `TSK-${selectedTaskDetail.id}`}
+                  )
+                </h2>
               </div>
-              <button className="modal-close-btn" onClick={() => setIsDetailModalOpen(false)}>✕</button>
+
+              <button
+                className="modal-close-btn"
+                onClick={() => setIsDetailModalOpen(false)}
+              >
+                ✕
+              </button>
             </div>
 
             <div className="modal-detail-scroll-body">
               <div style={{ marginBottom: '16px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginBottom: '6px'
+                  }}
+                >
                   <span className="detail-field-label">MÃ & TÊN NHIỆM VỤ</span>
+
                   {renderStatusBadge(computeRealStatus(selectedTaskDetail))}
                 </div>
-                <h3 style={{ fontSize: '17px', fontWeight: '800', color: '#0f172a', margin: 0 }}>
+
+                <h3
+                  style={{
+                    fontSize: '17px',
+                    fontWeight: '800',
+                    color: '#0f172a',
+                    margin: 0
+                  }}
+                >
                   {selectedTaskDetail.title}
                 </h3>
               </div>
@@ -1080,64 +1532,109 @@ export default function DirectorDashboard() {
               <div className="detail-progress-card">
                 <div className="detail-progress-header">
                   <span>Mức độ hoàn thành hiện tại:</span>
-                  <span className="detail-progress-percent">{selectedTaskDetail.progress || 0}%</span>
+                  <span className="detail-progress-percent">
+                    {selectedTaskDetail.progress || 0}%
+                  </span>
                 </div>
+
                 <div className="progress-bar-bg" style={{ height: '8px' }}>
-                  <div 
-                    className="progress-bar-fill bg-blue" 
-                    style={{ width: `${selectedTaskDetail.progress || 0}%`, height: '100%' }}
-                  ></div>
+                  <div
+                    className="progress-bar-fill bg-blue"
+                    style={{
+                      width: `${selectedTaskDetail.progress || 0}%`,
+                      height: '100%'
+                    }}
+                  />
                 </div>
               </div>
 
               <div className="form-two-cols" style={{ marginBottom: '16px' }}>
                 <div>
-                  <span className="detail-field-label">NGƯỜI THỰC HIỆN</span>
+                  <span className="detail-field-label">PHÒNG BAN PHỤ TRÁCH</span>
+
                   <div style={{ fontWeight: '700', color: '#0f172a', fontSize: '13.5px' }}>
-                    👤 {selectedTaskDetail.assignee_name || selectedTaskDetail.manager || 'Chưa phân công'}
-                  </div>
-                  <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
                     🏢 {selectedTaskDetail.department_name || 'Chưa xếp phòng ban'}
+                  </div>
+
+                  <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
+                    Nhân viên thuộc phòng ban cùng phối hợp thực hiện
                   </div>
                 </div>
 
                 <div>
                   <span className="detail-field-label">HẠN CHÓT (DEADLINE)</span>
+
                   <div style={{ fontWeight: '700', color: '#e11d48', fontSize: '13.5px' }}>
-                    📅 {selectedTaskDetail.due_date ? new Date(selectedTaskDetail.due_date).toLocaleDateString('vi-VN') : (selectedTaskDetail.deadline ? new Date(selectedTaskDetail.deadline).toLocaleDateString('vi-VN') : 'Chưa có')}
+                    📅 {selectedTaskDetail.due_date
+                      ? new Date(selectedTaskDetail.due_date).toLocaleDateString('vi-VN')
+                      : selectedTaskDetail.deadline
+                        ? new Date(selectedTaskDetail.deadline).toLocaleDateString('vi-VN')
+                        : 'Chưa có'}
                   </div>
                 </div>
               </div>
 
               <div className="form-field-group">
                 <label className="detail-field-label">MÔ TẢ YÊU CẦU BAN ĐẦU</label>
+
                 <div className="detail-description-box">
                   {selectedTaskDetail.description || 'Không có mô tả chi tiết.'}
                 </div>
               </div>
 
+              {/* KẾT QUẢ VÀ BẰNG CHỨNG */}
               <div className="detail-submission-wrapper">
-                <h4 className="detail-submission-title">📎 KẾT QUẢ & BẰNG CHỨNG NỘP BÀI</h4>
+                <h4 className="detail-submission-title">
+                  📎 KẾT QUẢ & BẰNG CHỨNG NỘP BÀI
+                </h4>
 
-                {selectedTaskDetail.submission_content || selectedTaskDetail.proof_link ? (
-                  <div className="proof-container" style={{ margin: 0, padding: '14px' }}>
+                {selectedTaskDetail.submission_content ||
+                selectedTaskDetail.proof_link ? (
+                  <div
+                    className="proof-container"
+                    style={{ margin: 0, padding: '14px' }}
+                  >
                     {selectedTaskDetail.submitted_at && (
-                      <div style={{ fontSize: '11px', color: '#64748b', marginBottom: '6px' }}>
-                        ⏳ Thời điểm gửi: <strong>{selectedTaskDetail.submitted_at}</strong>
+                      <div
+                        style={{
+                          fontSize: '11px',
+                          color: '#64748b',
+                          marginBottom: '6px'
+                        }}
+                      >
+                        ⏳ Thời điểm gửi:{' '}
+                        <strong>{selectedTaskDetail.submitted_at}</strong>
                       </div>
                     )}
 
-                    <div style={{ fontSize: '12.5px', fontWeight: '700', color: '#334155', marginBottom: '4px' }}>
+                    <div
+                      style={{
+                        fontSize: '12.5px',
+                        fontWeight: '700',
+                        color: '#334155',
+                        marginBottom: '4px'
+                      }}
+                    >
                       Nội dung báo cáo:
                     </div>
-                    <p className="proof-quote" style={{ marginBottom: '10px', fontSize: '13px' }}>
+
+                    <p
+                      className="proof-quote"
+                      style={{ marginBottom: '10px', fontSize: '13px' }}
+                    >
                       "{selectedTaskDetail.submission_content || 'Đã nộp bài kết quả.'}"
                     </p>
 
                     {selectedTaskDetail.proof_link && (
                       <div className="proof-badge">
-                        <a href={selectedTaskDetail.proof_link} target="_blank" rel="noreferrer" className="proof-url">
-                          🔗 {selectedTaskDetail.proof_label || selectedTaskDetail.proof_link}
+                        <a
+                          href={selectedTaskDetail.proof_link}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="proof-url"
+                        >
+                          🔗 {selectedTaskDetail.proof_label ||
+                            selectedTaskDetail.proof_link}
                         </a>
                       </div>
                     )}
@@ -1149,7 +1646,99 @@ export default function DirectorDashboard() {
                 )}
               </div>
 
-              {/* KHUNG TRAO ĐỔI & BÌNH LUẬN */}
+              {/* LỊCH SỬ CẬP NHẬT TIẾN ĐỘ (TaskProgressHistory) */}
+              <div className="detail-submission-wrapper">
+                <h4 className="detail-submission-title">
+                  📈 LỊCH SỬ CẬP NHẬT TIẾN ĐỘ ({taskProgressHistory.length})
+                </h4>
+
+                <div className="comments-box">
+                  {loadingHistory ? (
+                    <div style={{ textAlign: 'center', color: '#94a3b8', fontSize: '12.5px', padding: '8px 0' }}>
+                      Đang tải lịch sử tiến độ...
+                    </div>
+                  ) : taskProgressHistory.length > 0 ? (
+                    taskProgressHistory.map(item => (
+                      <div key={item.id} className="comment-item">
+                        <div
+                          className="comment-head"
+                          style={{ display: 'flex', justifyContent: 'space-between' }}
+                        >
+                          <strong style={{ color: '#0369a1' }}>
+                            Đạt {item.progress}% • {item.user_name || `User #${item.user_id}`}
+                          </strong>
+                          <span>
+                            {item.created_at
+                              ? new Date(item.created_at).toLocaleString('vi-VN')
+                              : ''}
+                          </span>
+                        </div>
+                        {item.description && (
+                          <p style={{ margin: '3px 0 0', color: '#334155', fontSize: '13px' }}>
+                            {item.description}
+                          </p>
+                        )}
+                      </div>
+                    ))
+                  ) : (
+                    <div style={{ textAlign: 'center', color: '#94a3b8', fontSize: '12.5px', padding: '8px 0' }}>
+                      Chưa có bản ghi cập nhật tiến độ nào.
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* LỊCH SỬ CHUYỂN TRẠNG THÁI (TaskStatusHistory) */}
+              <div className="detail-submission-wrapper">
+                <h4 className="detail-submission-title">
+                  🔄 LỊCH SỬ CHUYỂN TRẠNG THÁI ({taskStatusHistory.length})
+                </h4>
+
+                <div className="comments-box">
+                  {loadingHistory ? (
+                    <div style={{ textAlign: 'center', color: '#94a3b8', fontSize: '12.5px', padding: '8px 0' }}>
+                      Đang tải lịch sử trạng thái...
+                    </div>
+                  ) : taskStatusHistory.length > 0 ? (
+                    taskStatusHistory.map(st => (
+                      <div key={st.id} className="comment-item">
+                        <div
+                          className="comment-head"
+                          style={{ display: 'flex', justifyContent: 'space-between' }}
+                        >
+                          <strong style={{ color: '#0f172a' }}>
+                            {st.user_name || `User #${st.changed_by}`}
+                          </strong>
+                          <span>
+                            {st.changed_at
+                              ? new Date(st.changed_at).toLocaleString('vi-VN')
+                              : ''}
+                          </span>
+                        </div>
+                        <p style={{ margin: '3px 0 0', color: '#334155', fontSize: '13px' }}>
+                          {st.old_status ? (
+                            <>
+                              Chuyển từ <strong>{getStatusText(st.old_status)}</strong> sang{' '}
+                              <strong style={{ color: '#2563eb' }}>{getStatusText(st.new_status)}</strong>
+                            </>
+                          ) : (
+                            <>
+                              Khởi tạo trạng thái{' '}
+                              <strong style={{ color: '#2563eb' }}>{getStatusText(st.new_status)}</strong>
+                            </>
+                          )}
+                        </p>
+                      </div>
+                    ))
+                  ) : (
+                    <div style={{ textAlign: 'center', color: '#94a3b8', fontSize: '12.5px', padding: '8px 0' }}>
+                      Chưa có lịch sử chuyển trạng thái.
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* TRAO ĐỔI VÀ BÌNH LUẬN */}
               <div className="detail-submission-wrapper">
                 <h4 className="detail-submission-title">
                   💬 Trao đổi & Bình luận ({taskComments.length})
@@ -1157,31 +1746,72 @@ export default function DirectorDashboard() {
 
                 <div className="comments-box" style={{ marginBottom: '10px' }}>
                   {taskComments.length > 0 ? (
-                    taskComments.map((cmt) => (
+                    taskComments.map(cmt => (
                       <div key={cmt.id} className="comment-item">
-                        <div className="comment-head" style={{ display: 'flex', justifyContent: 'space-between' }}>
-                          <strong style={{ color: '#0f172a' }}>{cmt.user_name || `User #${cmt.user_id}`}</strong>
-                          <span>{cmt.created_at ? new Date(cmt.created_at).toLocaleString('vi-VN') : ''}</span>
+                        <div
+                          className="comment-head"
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between'
+                          }}
+                        >
+                          <strong style={{ color: '#0f172a' }}>
+                            {cmt.user_name || `User #${cmt.user_id}`}{' '}
+
+                            <span style={{ color: '#64748b', fontSize: '12px' }}>
+                              {['GiamDoc', 'Giam_Doc', 'Director'].includes(cmt.user_role)
+                                ? '(Giám đốc)'
+                                : '(Nhân viên)'}
+                            </span>
+                          </strong>
+
+                          <span>
+                            {cmt.created_at
+                              ? new Date(cmt.created_at).toLocaleString('vi-VN')
+                              : ''}
+                          </span>
                         </div>
-                        <p style={{ margin: '3px 0 0', color: '#334155', fontSize: '13px' }}>{cmt.content}</p>
+
+                        <p
+                          style={{
+                            margin: '3px 0 0',
+                            color: '#334155',
+                            fontSize: '13px'
+                          }}
+                        >
+                          {cmt.content}
+                        </p>
                       </div>
                     ))
                   ) : (
-                    <div style={{ textAlign: 'center', color: '#94a3b8', fontSize: '12.5px', padding: '8px 0' }}>
+                    <div
+                      style={{
+                        textAlign: 'center',
+                        color: '#94a3b8',
+                        fontSize: '12.5px',
+                        padding: '8px 0'
+                      }}
+                    >
                       Chưa có bình luận nào cho công việc này.
                     </div>
                   )}
                 </div>
 
-                <form onSubmit={handleSendDirectorComment} style={{ display: 'flex', gap: '8px' }}>
+                <form
+                  onSubmit={handleSendDirectorComment}
+                  style={{ display: 'flex', gap: '8px' }}
+                >
                   <input
                     type="text"
                     className="modal-text-input"
                     placeholder="Nhập phản hồi hoặc chỉ đạo cho nhân viên..."
                     value={directorComment}
-                    onChange={(e) => setDirectorComment(e.target.value)}
+                    onChange={e => setDirectorComment(e.target.value)}
+                    maxLength={2000}
+                    required
                     style={{ flex: 1, padding: '8px 12px' }}
                   />
+
                   <button
                     type="submit"
                     className="btn-modal-submit"
@@ -1193,6 +1823,7 @@ export default function DirectorDashboard() {
                 </form>
               </div>
 
+              {/* DUYỆT KẾT QUẢ */}
               {computeRealStatus(selectedTaskDetail) === 'CHO_KIEM_TRA' && (
                 <div className="detail-review-actions">
                   <button
@@ -1205,6 +1836,7 @@ export default function DirectorDashboard() {
                   >
                     ✕ Yêu cầu làm lại
                   </button>
+
                   <button
                     type="button"
                     className="btn-approve-custom"
@@ -1219,7 +1851,11 @@ export default function DirectorDashboard() {
               )}
 
               <div className="modal-footer-actions" style={{ marginTop: '20px' }}>
-                <button type="button" className="btn-modal-cancel" onClick={() => setIsDetailModalOpen(false)}>
+                <button
+                  type="button"
+                  className="btn-modal-cancel"
+                  onClick={() => setIsDetailModalOpen(false)}
+                >
                   Đóng
                 </button>
               </div>

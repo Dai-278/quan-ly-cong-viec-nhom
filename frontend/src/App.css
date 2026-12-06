@@ -2110,3 +2110,65 @@ body,
   .emp-kpi-grid { grid-template-columns: repeat(2, 1fr); }
   .emp-overview-grid { grid-template-columns: 1fr; }
 }
+/* ==========================================
+   BỔ SUNG TIMELINE LỊCH SỬ TIẾN ĐỘ & TRẠNG THÁI
+   ========================================== */
+.emp-modal .modal-close {
+  background: none;
+  border: none;
+  color: #94a3b8;
+  font-size: 18px;
+  cursor: pointer;
+  padding: 4px 8px;
+  line-height: 1;
+}
+
+.emp-modal .modal-close:hover {
+  color: #ffffff;
+}
+
+.history-timeline-box {
+  max-height: 180px;
+  overflow-y: auto;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 10px 14px;
+  background-color: #f8fafc;
+}
+
+.history-timeline-item {
+  position: relative;
+  padding-left: 16px;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  border-left: 2px solid #cbd5e1;
+}
+
+.history-timeline-item:last-child {
+  padding-bottom: 0;
+  margin-bottom: 0;
+  border-left-color: transparent;
+}
+
+.history-timeline-item::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  top: 4px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background-color: #2563eb;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 1px #2563eb;
+}
+
+.history-timeline-item.is-progress::before {
+  background-color: #0284c7;
+  box-shadow: 0 0 0 1px #0284c7;
+}
+
+.history-timeline-item.is-status::before {
+  background-color: #059669;
+  box-shadow: 0 0 0 1px #059669;
+}

@@ -6,21 +6,14 @@ import {
   submitTaskResult,
   getTaskComments,
   addTaskComment,
+  getMyNotifications,
+  markNotificationRead,
+  getEmployeeTaskHistory,
 } from './employee.controller.js';
-import * as authMiddleware from '../../middlewares/auth.middleware.js';
+import { authenticate } from '../../middlewares/auth.middleware.js';
 
 const router = express.Router();
 
-// Tự động lấy hàm xác thực token bất kể tên export trong auth.middleware.js là gì
-const authenticate =
-  authMiddleware.default ||
-  authMiddleware.verifyToken ||
-  authMiddleware.authenticateToken ||
-  authMiddleware.authenticate ||
-  authMiddleware.protect ||
-  Object.values(authMiddleware).find((fn) => typeof fn === 'function');
-
-// Middleware kiểm tra đúng vai trò Nhân viên (FR-02, FR-14)
 const requireEmployeeRole = (req, res, next) => {
   const role = (req.user?.role || '').toUpperCase();
   const allowedRoles = ['NHAN_VIEN', 'NHANVIEN', 'EMPLOYEE'];
@@ -33,16 +26,20 @@ const requireEmployeeRole = (req, res, next) => {
   next();
 };
 
-// 1. Route bình luận dùng chung cho cả Giám đốc và Nhân viên (chỉ cần đăng nhập hợp lệ)
+// Bình luận dùng chung cho Giám đốc và Nhân viên
 router.get('/tasks/:id/comments', authenticate, getTaskComments);
 router.post('/tasks/:id/comments', authenticate, addTaskComment);
 
-// 2. Các route nghiệp vụ riêng của Nhân viên
+// Các route nghiệp vụ của Nhân viên
 router.use(authenticate, requireEmployeeRole);
 
 router.get('/tasks', getMyTasks);
 router.get('/tasks/:id', getTaskDetail);
+router.get('/tasks/:id/history', getEmployeeTaskHistory);
 router.patch('/tasks/:id/progress', updateTaskProgress);
 router.post('/tasks/:id/submit', submitTaskResult);
+
+router.get('/notifications', getMyNotifications);
+router.patch('/notifications/:id/read', markNotificationRead);
 
 export default router;
