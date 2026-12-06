@@ -10,6 +10,8 @@ import {
   addTaskComment
 } from '../services/directorService';
 
+const API_BASE_URL = `${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api`;
+
 const notifyLocal = (type, title, message) => {
   window.dispatchEvent(
     new CustomEvent('local-notification', {
@@ -157,7 +159,7 @@ export default function DirectorDashboard() {
     const fetchDepartments = async () => {
       try {
         const response = await fetch(
-          'http://localhost:5000/api/director/departments',
+          `${API_BASE_URL}/director/departments`,
           { headers: getAuthHeader() }
         );
 
@@ -366,7 +368,7 @@ export default function DirectorDashboard() {
       };
 
       const res = await fetch(
-        `http://localhost:5000/api/director/tasks/${editingTask.id}`,
+        `${API_BASE_URL}/director/tasks/${editingTask.id}`,
         {
           method: 'PUT',
           headers: getAuthHeader(),
@@ -411,7 +413,7 @@ export default function DirectorDashboard() {
 
     try {
       const res = await fetch(
-        `http://localhost:5000/api/director/tasks/${taskId}`,
+        `${API_BASE_URL}/director/tasks/${taskId}`,
         {
           method: 'DELETE',
           headers: getAuthHeader()
@@ -452,7 +454,7 @@ export default function DirectorDashboard() {
     try {
       const [cmtRes, historyRes] = await Promise.all([
         getTaskComments(task.id).catch(() => ({ data: { comments: [] } })),
-        fetch(`http://localhost:5000/api/director/tasks/${task.id}/history`, {
+        fetch(`${API_BASE_URL}/director/tasks/${task.id}/history`, {
           headers: getAuthHeader()
         })
           .then((r) => (r.ok ? r.json() : { progressHistory: [], statusHistory: [] }))

@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 
+const API_BASE_URL = `${import.meta.env.VITE_API_URL || 'http://localhost:5000'}/api`;
+
 export default function AdminDashboard() {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState('overview');
@@ -62,8 +64,8 @@ export default function AdminDashboard() {
     setError('');
     try {
       const [resUsers, resDepts] = await Promise.all([
-        fetch('http://localhost:5000/api/admin/users', { headers: getAuthHeader() }),
-        fetch('http://localhost:5000/api/admin/departments', { headers: getAuthHeader() })
+        fetch(`${API_BASE_URL}/admin/users`, { headers: getAuthHeader() }),
+        fetch(`${API_BASE_URL}/admin/departments`, { headers: getAuthHeader() })
       ]);
 
       if (resUsers.status === 403 || resDepts.status === 403) {
@@ -108,7 +110,7 @@ export default function AdminDashboard() {
     const param = dept.id ? dept.id : encodeURIComponent(dept.name);
 
     try {
-      const res = await fetch(`http://localhost:5000/api/admin/departments/${param}/employees`, {
+      const res = await fetch(`${API_BASE_URL}/admin/departments/${param}/employees`, {
         headers: getAuthHeader()
       });
       const result = await res.json();
@@ -161,8 +163,8 @@ export default function AdminDashboard() {
     }
 
     const url = isEdit
-      ? `http://localhost:5000/api/admin/users/${editingUser.id}`
-      : 'http://localhost:5000/api/admin/users';
+      ? `${API_BASE_URL}/admin/users/${editingUser.id}`
+      : `${API_BASE_URL}/admin/users`;
     const method = isEdit ? 'PUT' : 'POST';
 
     try {
@@ -213,8 +215,8 @@ export default function AdminDashboard() {
     e.preventDefault();
     const isEdit = !!editingDept;
     const url = isEdit
-      ? `http://localhost:5000/api/admin/departments/${editingDept.id}`
-      : 'http://localhost:5000/api/admin/departments';
+      ? `${API_BASE_URL}/admin/departments/${editingDept.id}`
+      : `${API_BASE_URL}/admin/departments`;
     const method = isEdit ? 'PUT' : 'POST';
 
     try {
@@ -243,7 +245,7 @@ export default function AdminDashboard() {
     }
 
     try {
-      const res = await fetch(`http://localhost:5000/api/admin/departments/${deptId}`, {
+      const res = await fetch(`${API_BASE_URL}/admin/departments/${deptId}`, {
         method: 'DELETE',
         headers: getAuthHeader()
       });
@@ -273,7 +275,7 @@ export default function AdminDashboard() {
     const newStatus = isCurrentlyLocked ? 1 : 0;
 
     try {
-      const res = await fetch(`http://localhost:5000/api/admin/users/${userObj.id}/status`, {
+      const res = await fetch(`${API_BASE_URL}/admin/users/${userObj.id}/status`, {
         method: 'PATCH',
         headers: getAuthHeader(),
         body: JSON.stringify({ status: newStatus })
