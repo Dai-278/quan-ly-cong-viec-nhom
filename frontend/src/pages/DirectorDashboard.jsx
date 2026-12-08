@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { formatVietnamDateTime } from '../utils/dateUtils';
 import { useNavigate } from 'react-router-dom';
 import {
   getDashboard,
@@ -1184,7 +1185,7 @@ export default function DirectorDashboard() {
                               {task.submitter || 'Nhân viên'}
                             </span>
                             <span className="meta-label">Thời điểm:</span>
-                            <span className="time-text">{task.submitted_at}</span>
+                            <span className="time-text">{formatVietnamDateTime(task.submitted_at)}</span>
                           </div>
                         </div>
 
@@ -1607,7 +1608,7 @@ export default function DirectorDashboard() {
                         }}
                       >
                         ⏳ Thời điểm gửi:{' '}
-                        <strong>{selectedTaskDetail.submitted_at}</strong>
+                        <strong>{formatVietnamDateTime(selectedTaskDetail.submitted_at)}</strong>
                       </div>
                     )}
 
@@ -1673,7 +1674,7 @@ export default function DirectorDashboard() {
                           </strong>
                           <span>
                             {item.created_at
-                              ? new Date(item.created_at).toLocaleString('vi-VN')
+                              ? formatVietnamDateTime(item.created_at)
                               : ''}
                           </span>
                         </div>
@@ -1715,7 +1716,7 @@ export default function DirectorDashboard() {
                           </strong>
                           <span>
                             {st.changed_at
-                              ? new Date(st.changed_at).toLocaleString('vi-VN')
+                              ? formatVietnamDateTime(st.changed_at)
                               : ''}
                           </span>
                         </div>
@@ -1771,7 +1772,7 @@ export default function DirectorDashboard() {
 
                           <span>
                             {cmt.created_at
-                              ? new Date(cmt.created_at).toLocaleString('vi-VN')
+                              ? formatVietnamDateTime(cmt.created_at)
                               : ''}
                           </span>
                         </div>

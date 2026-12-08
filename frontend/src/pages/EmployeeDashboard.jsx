@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { formatVietnamDateTime } from '../utils/dateUtils';
 import { useNavigate } from 'react-router-dom';
 import axios from 'axios';
 
@@ -295,16 +296,7 @@ const EmployeeDashboard = () => {
     return new Date(dateStr).toLocaleDateString('vi-VN');
   };
 
-  const formatDateTime = (dateStr) => {
-    if (!dateStr) return '';
-    return new Date(dateStr).toLocaleString('vi-VN', {
-      hour: '2-digit',
-      minute: '2-digit',
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-    });
-  };
+  const formatDateTime = (dateStr) => formatVietnamDateTime(dateStr);
 
   const renderStatusBadge = (task) => {
     const status = getEffectiveStatus(task);
