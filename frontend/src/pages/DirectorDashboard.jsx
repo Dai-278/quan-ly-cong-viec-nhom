@@ -810,12 +810,14 @@ export default function DirectorDashboard() {
                       let overdueDays = 0;
 
                       if (isOverdue && (task.due_date || task.deadline)) {
-                        const diffTime = Math.abs(
-                          new Date() - new Date(task.due_date || task.deadline)
-                        );
+                        const today = new Date();
+                        today.setHours(0, 0, 0, 0);
 
-                        overdueDays = Math.ceil(
-                          diffTime / (1000 * 60 * 60 * 24)
+                        const due = new Date(task.due_date || task.deadline);
+                        due.setHours(0, 0, 0, 0);
+
+                        overdueDays = Math.round(
+                          (today - due) / (1000 * 60 * 60 * 24)
                         );
                       }
 
