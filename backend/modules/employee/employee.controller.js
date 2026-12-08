@@ -1,11 +1,11 @@
 import db from '../../config/db.js';
 
-// Lấy id và department_id của user hiện tại
+// Lấy id, role và department_id của user hiện tại
 const getCurrentUserContext = async (req) => {
   const directId = req.user?.id || req.user?.userId || req.user?.user_id || req.user?.sub;
   if (directId && !isNaN(Number(directId))) {
     const [rows] = await db.query(
-      `SELECT id, full_name, department_id FROM users WHERE id = ? LIMIT 1`,
+      `SELECT id, full_name, role, department_id FROM users WHERE id = ? LIMIT 1`,
       [Number(directId)]
     );
     if (rows.length > 0) return rows[0];
@@ -14,12 +14,29 @@ const getCurrentUserContext = async (req) => {
   const identifier = req.user?.email || req.user?.username;
   if (identifier) {
     const [rows] = await db.query(
-      `SELECT id, full_name, department_id FROM users WHERE email = ? OR username = ? LIMIT 1`,
+      `SELECT id, full_name, role, department_id FROM users WHERE email = ? OR username = ? LIMIT 1`,
       [identifier, identifier]
     );
     if (rows.length > 0) return rows[0];
   }
   return null;
+};
+
+// Kiểm tra quyền truy cập bình luận theo vai trò và phòng ban
+const verifyTaskCommentAccess = async (userCtx, taskId) => {
+  const role = (userCtx.role || '').toUpperCase();
+  const isDirectorOrAdmin = ['GIAMDOC', 'GIAM_DOC', 'DIRECTOR', 'ADMIN'].includes(role);
+
+  const [tasks] = await db.query(`SELECT id, department_id FROM tasks WHERE id = ? LIMIT 1`, [taskId]);
+  if (tasks.length === 0) {
+    return { allowed: false, status: 404, message: 'Không tìm thấy công việc.' };
+  }
+
+  if (!isDirectorOrAdmin && Number(tasks[0].department_id) !== Number(userCtx.department_id)) {
+    return { allowed: false, status: 403, message: 'Bạn không thuộc phòng ban phụ trách công việc này.' };
+  }
+
+  return { allowed: true };
 };
 
 // Ghi lịch sử trạng thái công việc
@@ -321,7 +338,17 @@ export const submitTaskResult = async (req, res) => {
 // 5. Lấy danh sách bình luận của công việc
 export const getTaskComments = async (req, res) => {
   try {
-    const taskId = req.params.id;
+    const userCtx = await getCurrentUserContext(req);
+    if (!userCtx?.id) {
+      return res.status(401).json({ message: 'Không xác định được tài khoản đang đăng nhập.' });
+    }
+
+    const taskId = Number(req.params.id);
+    const access = await verifyTaskCommentAccess(userCtx, taskId);
+    if (!access.allowed) {
+      return res.status(access.status).json({ message: access.message });
+    }
+
     const [comments] = await db.query(
       `SELECT c.id, c.task_id, c.user_id, c.content, c.created_at,
               u.full_name AS user_name, u.role AS user_role
@@ -348,6 +375,12 @@ export const addTaskComment = async (req, res) => {
     if (!userCtx?.id) {
       return res.status(401).json({ message: 'Không xác định được tài khoản đang đăng nhập.' });
     }
+
+    const access = await verifyTaskCommentAccess(userCtx, taskId);
+    if (!access.allowed) {
+      return res.status(access.status).json({ message: access.message });
+    }
+
     if (!content || !content.trim()) {
       return res.status(422).json({ message: 'Vui lòng nhập nội dung bình luận.' });
     }

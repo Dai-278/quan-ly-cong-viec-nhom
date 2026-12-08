@@ -1,8 +1,12 @@
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import db from '../../config/db.js';
+import { authenticate, authorize } from '../../middlewares/auth.middleware.js';
 
 const router = express.Router();
+
+// Áp dụng xác thực JWT và kiểm tra quyền Admin cho toàn bộ route quản trị
+router.use(authenticate, authorize('Admin'));
 
 // GET /api/admin/users - Lấy danh sách toàn bộ người dùng (kèm tên Phòng Ban)
 router.get('/users', async (req, res) => {
